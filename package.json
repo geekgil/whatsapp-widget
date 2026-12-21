@@ -1,0 +1,19 @@
+{
+  "name": "phonebox-whatsapp-widget",
+  "version": "0.1.0",
+  "description": "Local WhatsApp Web bridge and PhoneBox widget integration",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/bridge.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.2.4",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}
