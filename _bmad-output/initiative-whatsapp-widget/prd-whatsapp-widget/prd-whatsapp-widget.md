@@ -60,6 +60,7 @@ Este PRD define o contrato de produto e os limites entre épicos para o **WhatsA
 - Fila das últimas 15 conversas 1:1 (`@s.whatsapp.net` e `@lid`), com suporte a `fromMe` para limpar `unread`.
 - Publicação de status da conexão (`connected`, `reconnecting`, `qr_required`, `logged_out`) e lista de conversas via `POST http://127.0.0.1:8765/api/push/whatsapp_recentes`.
 - Widget Custom HTML escuro, rolável, à prova de XSS, com 4 respostas rápidas por conversa.
+- Respostas rápidas fixas + botão opcional **sob demanda** `✨ Sugerir` (`replyId = 90`, enviáveis por `91..93`) usando adaptador agnóstico a provedor de LLM (ex.: Gemini Flash-Lite, OpenAI-compatible, Ollama local) — zero chamadas automáticas em segundo plano.
 - Atalhos `abrir-wpp` (`chatId`) e `responder-wpp` (`chatId * 100 + replyId`) usando dispatcher Node.js ESM e Unix domain socket (`0600`).
 - Persistência privada em XDG (`~/.local/state/phonebox-wpp/`), escrita atômica e serviço `systemd --user`.
 
@@ -70,7 +71,8 @@ Este PRD define o contrato de produto e os limites entre épicos para o **WhatsA
 - Migração para plugin nativo estágio 2 do PhoneBox (gatilho: lançamento de `backend`/`bridge` no `ersinkoc/phonebox`).
 
 ### Nunca (não-objetivos permanentes)
-- Disparo em massa, spam, respostas automáticas ou bot com LLM na conta pessoal.
+- Disparo em massa, spam ou respostas automáticas sem confirmação humana (bot autônomo).
+- Chamadas de LLM em segundo plano para todas as mensagens recebidas (somente sob demanda via botão `✨ Sugerir`).
 - Armazenar ou expor chaves de sessão do WhatsApp (`auth_info_baileys/`) ou prévias de mensagens no repositório Git ou em `/tmp`.
 - Abrir porta HTTP na rede local ou colidir com a porta `8766` do PhoneBox Agent.
 - Aceitar texto livre arbitrário ou comandos shell vindos do iframe do widget.
@@ -138,6 +140,7 @@ stateDiagram-v2
 | **CAP-1** | Bridge WhatsApp Baileys v7 segura, estável e sincronizada com o PhoneBox via push | `E01` | `OKR-1`, `OKR-2`, `OKR-3` |
 | **CAP-2** | Widget Custom HTML escuro, seguro contra XSS, em tempo real e focado em triagem rápida | `E02` | `OKR-1`, `OKR-2`, `OKR-3` |
 | **CAP-3** | Execução segura de ações (`abrir-wpp` / `responder-wpp`), IPC local por Unix socket e operação `systemd --user` no Linux | `E03` | `OKR-2`, `OKR-3` |
+| **CAP-4** | Sugestões contextuais sob demanda (3 opções curtas) via adaptador agnóstico a provedor de LLM (padrão recomendado: Gemini Flash-Lite) | `E04` | `OKR-1`, `OKR-2`, `OKR-3` |
 
 ## Epic map
 
@@ -162,7 +165,14 @@ stateDiagram-v2
 - **Depende de:** contrato de Unix socket e `state.json` de `E01`.
 - *Saved for this epic:* preferir Node ESM em vez de Python para runtime única; fallback `POST /api/notify` opcional em caso de erro de envio ou `chatId` inexistente.
 
-**Épico inicial recomendado:** **`E01`**, pois estabelece o estado persistido (`chatId`), o payload de push e o servidor Unix socket consumidos diretamente por `E02` e `E03`.
+### E04: Sugestões de Resposta Sob Demanda (LLM Agnóstico)
+- **Capabilities:** `CAP-4` (`OKR-1`, `OKR-2`, `OKR-3`)
+- **Entrega:** Adaptador `src/llm-suggest.mjs` (zero dependências npm extras, usando `fetch` nativo do Node 24) com suporte a `openai-compatible` e `gemini` nativo via variáveis de ambiente (`LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`). Reutiliza `responder-wpp` com `replyId = 90` (gerar 3 sugestões, sem enviar no WhatsApp) e `91..93` (enviar a opção escolhida). Invalida sugestões ao chegar nova mensagem no chat e oculta o botão `✨` quando não configurado.
+- **Outcome verificável:** Ao tocar em `✨ Sugerir`, 3 frases curtas aparecem no card em até 3 s (`Good: <= 1,5 s`), nenhuma chamada LLM ocorre sem toque manual e nova mensagem concorrente invalida sugestões antigas antes do envio.
+- **Depende de:** `E01` (socket `/reply` e buffer de contexto por chat), `E02` (renderização dos botões `90..93`).
+- *Saved for this epic:* padrão sugerido `Gemini Flash-Lite` (Paid Tier 1 por privacidade), mas 100% configurável para qualquer API compatível (OpenAI, Groq, OpenRouter, Ollama local); nunca logar `LLM_API_KEY` nem texto de mensagem; sempre truncar cada sugestão em 120 chars.
+
+**Épico inicial recomendado:** **`E01`**, pois estabelece o estado persistido (`chatId`), o payload de push e o servidor Unix socket consumidos diretamente por `E02`, `E03` e `E04`.
 
 ## Deferred decisions and risks
 

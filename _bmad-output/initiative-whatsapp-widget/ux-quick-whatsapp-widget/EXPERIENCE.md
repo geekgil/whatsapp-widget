@@ -50,6 +50,7 @@ Cada item de `data.items` gera um `.chat-card` (com `dataset.chatId = String(cha
   - Aplica trava visual temporária (`data-sending="1"`, texto `Enviando...`, botão `disabled`) por `1500 ms` — ou até novo push chegar atualizando o card.
   - Note que o PhoneBox aplica *throttle* adicional de `300 ms` por shortcut ID e `4 req/s` no agente.
 - **Imunidade a reordenação:** mesmo que outro contato envie mensagem no instante do toque e o card mude de posição na lista, o listener fechado sobre `chat.chatId` sempre envia o `chatId` original.
+- **Sugestões sob demanda via LLM (opcional, `E04`):** quando `data.aiEnabled === true`, cada card exibe um botão discreto `✨ Sugerir` (`replyId = 90`). Ao tocar, o botão exibe `Gerando...` (`disabled`) e, quando o push retornar `chat.aiSuggestions` (até 3 frases curtas), elas aparecem logo abaixo como botões selecionáveis (`replyId = 91, 92, 93`). Tocar em uma opção envia via `responder-wpp` (`chatId * 100 + replyId`); se chegar nova mensagem nesse chat, as sugestões somem automaticamente. Se `aiEnabled` for `false` ou ausente, o botão `✨` não aparece.
 
 ## Microcopy and accessibility {#microcopy-and-accessibility}
 

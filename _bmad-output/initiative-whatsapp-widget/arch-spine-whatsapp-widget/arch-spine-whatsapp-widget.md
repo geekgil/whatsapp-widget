@@ -83,7 +83,12 @@ flowchart TB
 
 ## AI and probabilistic boundaries
 
-Não aplicável na v1: não há LLM, RAG nem fluxo probabilístico. Toda execução de envio e abertura é 100% determinística e disparada exclusivamente por ação humana explícita (`INV-8`).
+A v1 inclui **um único componente probabilístico opcional e estritamente sob demanda (`E04`):** geração de 3 sugestões curtas de resposta via adaptador agnóstico de LLM (`src/llm-suggest.mjs`).
+
+- **Execução determinística no controle:** autenticação, validação de `chatId`, checagem de estado e envio efetivo no WhatsApp continuam 100% determinísticos e exigem toque humano explícito (`INV-8`). O LLM **nunca** dispara envio diretamente.
+- **Agnóstico de provedor (zero deps extras):** usa `fetch` nativo do Node 24 suportando dois formatos por variável de ambiente: `openai-compatible` (Gemini OpenAI endpoint, OpenAI, Groq, OpenRouter, DeepSeek, Ollama local) e `gemini` nativo (`generateContent`). Modelo e endpoint ficam apenas em config/env (`LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`), nunca hardcoded.
+- **Circuito de custo e segurança:** zero chamadas em segundo plano; acionamento exclusivo por `replyId = 90` (`✨ Sugerir`); timeout de `8 s`; resposta forçada em JSON `string[3]` (cada item truncado em `120` chars); invalidação automática de `aiSuggestions` ao chegar nova mensagem no mesmo `chatId`; se não configurado ou indisponível, fallback gracioso (oculta botão `✨` ou exibe erro curto no card sem afetar as 4 frases fixas).
+- **Privacidade:** nunca logar `LLM_API_KEY`, prompts nem texto de mensagens; recomendar Paid Tier (ex.: Gemini Flash-Lite) quando usar provedor em nuvem para impedir uso de mensagens pessoais em treino.
 
 ## Invariants and decisions
 
@@ -126,6 +131,12 @@ Não aplicável na v1: não há LLM, RAG nem fluxo probabilístico. Toda execuç
 - **Binds:** `E01`, `E03`
 - **Prevents:** rejeição silenciosa pelo limite `PushStore.MaxBytes = 64 KiB` e falha do `systemd` ao procurar `/usr/bin/node` quando o Node vem do `nvm`.
 - **Rule:** A fila publicada contém no máximo `15` conversas, com `name` truncado em `64` chars e `lastMessage` em `140` chars (payload típico `< 4 KiB`). O template de unit `systemd --user` recebe o caminho absoluto real de `node` via script de instalação idempotente (`command -v node`), sem hardcode de `/usr/bin/node`.
+
+### AD-8 — Adaptador agnóstico de LLM e reserva de `replyId` `90..93`
+- **Binds:** `E04`, `E01`, `E02`
+- **Prevents:** acoplamento a um único fornecedor de LLM, custo inesperado em segundo plano e envio de sugestão gerada para uma mensagem já superada.
+- **Rule:** Reservar `replyId = 90` para gerar 3 sugestões sob demanda (nunca envia no WhatsApp) e `91..93` para enviar a opção escolhida via `responder-wpp` existente (`chatId * 100 + replyId`). Armazenar `aiSuggestions` atrelado a `lastMessageAt` do chat e invalidar imediatamente quando uma nova mensagem chegar.
+- **Why:** Reutiliza o atalho numérico já existente no PhoneBox sem adicionar shortcuts nem dependências npm.
 
 ## Consistency conventions
 
@@ -221,6 +232,7 @@ erDiagram
 | **`E01` (Bridge + Push)** | `src/config.mjs`, `src/codec.mjs`, `src/state.mjs`, `src/bridge.mjs`, `package.json`, `tests/codec.test.mjs`, `tests/state.test.mjs` | `AD-1`, `AD-2`, `AD-3`, `AD-4`, `AD-6`, `AD-7` |
 | **`E02` (Widget Painel)** | `widget/widget_wpp.html`, `tests/widget-consistency.test.mjs` | `AD-3`, `AD-6`, `AD-7` + `EXPERIENCE.md` |
 | **`E03` (Ações + Operação Linux)** | `bin/wpp-action.mjs`, `ops/*` | `AD-2`, `AD-3`, `AD-4`, `AD-5`, `AD-6`, `AD-7` |
+| **`E04` (Sugestões LLM sob demanda)** | `src/llm-suggest.mjs`, integração `replyId 90..93` em `src/bridge.mjs` e `widget/widget_wpp.html`, `tests/llm-suggest.test.mjs` | `AD-3`, `AD-6`, `AD-8` |
 
 ## Explicitly deferred decisions
 

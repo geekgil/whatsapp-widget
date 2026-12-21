@@ -26,3 +26,12 @@ description = "Executa abrir-wpp e responder-wpp sem porta 8766 (via Unix socket
 covers = ["CAP-3"]
 okrs = ["OKR-2", "OKR-3"]
 after = [{ epic = 1, needs = "contrato de Unix socket /reply e state.json v1" }]
+
+[[epic]]
+id = 4
+slug = "epic-sugestoes-llm"
+title = "Sugestões de Resposta Sob Demanda (LLM Agnóstico)"
+description = "Adiciona botão opcional ✨ Sugerir (replyId 90) e envio das 3 opções geradas (91..93) via adaptador agnóstico a provedor LLM (openai-compatible e gemini nativo) usando fetch nativo."
+covers = ["CAP-4"]
+okrs = ["OKR-1", "OKR-2", "OKR-3"]
+after = [{ epic = 1, needs = "socket /reply e buffer de mensagens recentes por chat" }, { epic = 2, needs = "renderização de botões no card do widget" }]

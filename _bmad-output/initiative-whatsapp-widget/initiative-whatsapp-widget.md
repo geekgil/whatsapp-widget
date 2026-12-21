@@ -43,6 +43,7 @@ Gileade tria mensagens diretas 1:1 do WhatsApp e responde avisos rápidos com 1 
 | CAP-1 | Bridge WhatsApp Baileys v7 segura, estável e sincronizada via push | `E01` (`epic-bridge-whatsapp`) | `OKR-1`, `OKR-2`, `OKR-3` |
 | CAP-2 | Widget Custom HTML escuro, seguro contra XSS e focado em triagem rápida | `E02` (`epic-widget-painel`) | `OKR-1`, `OKR-2`, `OKR-3` |
 | CAP-3 | Ações (`abrir-wpp`/`responder-wpp`), IPC via Unix socket e serviço `systemd --user` | `E03` (`epic-acoes-e-operacao-linux`) | `OKR-2`, `OKR-3` |
+| CAP-4 | Sugestões contextuais sob demanda (3 opções) via adaptador agnóstico a LLM | `E04` (`epic-sugestoes-llm`) | `OKR-1`, `OKR-2`, `OKR-3` |
 
 ## Invariants
 
@@ -81,4 +82,7 @@ Gileade tria mensagens diretas 1:1 do WhatsApp e responde avisos rápidos com 1 
 - Assumption: runtime única Node.js ESM para `bin/wpp-action.mjs` (`OQ-1` aberto para confirmação pós-almoço).
 - Assumption: 4 frases rápidas padrão mantidas de `plano-whatsapp-widget.md` (`OQ-2`).
 - Open question: ativar `POST /api/notify` no PhoneBox em falhas de ação (`OQ-3`, dono: Gileade em `E03`).
+- Decision: adotar licença `MITNC-1.0` (`LICENSE`) conforme escolha do autor [2026-12-21].
+- Decision: incluir `E04` (`epic-sugestoes-llm`) com sugestões sob demanda agnósticas a provedor LLM via `replyId 90..93` [2026-12-21].
+- Reminder: lembrar o usuário de rodar `bmad-project-context` assim que a Story `1.1` criar `package.json`, `src/` e `tests/` (antes de escalar para `1.2`–`4.2`).
 - Decision: adotar Node.js 20+ ESM e `@whiskeysockets/baileys >= 7.2.4` por segurança (`GHSA-gr39-hf76-ppfv`) [2026-12-21, headless].

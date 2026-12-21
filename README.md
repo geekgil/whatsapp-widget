@@ -26,6 +26,13 @@ Widget **Custom HTML** para o [PhoneBox](https://github.com/ersinkoc/phonebox) n
 3. **Épico 3 — Dispatcher de Ações e Operação Linux (`systemd --user`):** [epic-acoes-e-operacao-linux.md](_bmad-output/initiative-whatsapp-widget/tickets/epic-acoes-e-operacao-linux/epic-acoes-e-operacao-linux.md)
    - `3.1` [Dispatcher `bin/wpp-action.mjs` (open E.164/LID e reply via socket)](_bmad-output/initiative-whatsapp-widget/tickets/epic-acoes-e-operacao-linux/tickets/story-dispatcher-bin-wpp-action-mjs-open-e-164-lid-e-reply-via-soc.md)
    - `3.2` [Empacotamento `systemd --user`, snippet PhoneBox e `install.sh`](_bmad-output/initiative-whatsapp-widget/tickets/epic-acoes-e-operacao-linux/tickets/story-empacotamento-systemd-user-snippet-phonebox-e-install-sh.md) (`hitl`)
+4. **Épico 4 — Sugestões de Resposta Sob Demanda (LLM Agnóstico):** [epic-sugestoes-llm.md](_bmad-output/initiative-whatsapp-widget/tickets/epic-sugestoes-llm/epic-sugestoes-llm.md)
+   - `4.1` [Adaptador agnóstico `src/llm-suggest.mjs` e `replyId 90..93` na bridge](_bmad-output/initiative-whatsapp-widget/tickets/epic-sugestoes-llm/tickets/story-adaptador-agnostico-src-llm-suggest-mjs-e-replyid-90-93-na-b.md)
+   - `4.2` [Botão `✨ Sugerir` e 3 opções XSS-safe no widget (`opt-in`)](_bmad-output/initiative-whatsapp-widget/tickets/epic-sugestoes-llm/tickets/story-botao-sugerir-e-3-opcoes-xss-safe-no-widget-opt-in.md)
+
+## Licença
+
+Distribuído sob a licença **MIT + NO CLAUDE (`MITNC-1.0` / `LicenseRef-MITNC-1.0`)** — veja [LICENSE](LICENSE).
 
 ## Processo de Desenvolvimento
 
