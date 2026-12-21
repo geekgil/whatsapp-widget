@@ -347,4 +347,48 @@ describe('state store', () => {
     assert.equal(updatedWithEmptyName.name, 'Alice');
     assert.equal(updatedWithEmptyName.lastMessage, 'Nova mensagem');
   });
+
+  it('preserves existing phone on null/empty/non-string updates and normalizes NaN updatedAt', () => {
+    const { env } = createTempEnv();
+    const state = createEmptyState();
+
+    // Create with non-string phone and NaN updatedAt -> normalized to null and finite timestamp
+    const created = upsertChat(state, {
+      jid: '99999@lid',
+      phone: 5511999998888,
+      name: 'Bob',
+      lastMessage: 'Oi',
+      unread: true,
+      updatedAt: Number.NaN,
+    });
+    assert.equal(created.phone, null);
+    assert.equal(Number.isFinite(created.updatedAt), true);
+
+    // Resolve phone on subsequent message
+    const withPhone = upsertChat(state, {
+      jid: '99999@lid',
+      phone: ' 5511999998888 ',
+      lastMessage: 'Tudo bem?',
+      updatedAt: 500,
+    });
+    assert.equal(withPhone.phone, '5511999998888');
+    assert.equal(withPhone.updatedAt, 500);
+
+    // Later @lid message without remoteJidAlt passes null/empty/non-string phone and NaN updatedAt
+    for (const badPhone of [null, '', '   ', 12345]) {
+      const updated = upsertChat(state, {
+        jid: '99999@lid',
+        phone: badPhone,
+        lastMessage: 'Segue lá',
+        updatedAt: Number.NaN,
+      });
+      assert.equal(updated.phone, '5511999998888');
+      assert.equal(Number.isFinite(updated.updatedAt), true);
+    }
+
+    // Round-trip through saveState + loadState never triggers corrupt backup
+    saveState(state, env);
+    const reloaded = loadState(env);
+    assert.deepEqual(reloaded, state);
+  });
 });

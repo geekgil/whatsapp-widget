@@ -17,6 +17,16 @@ function truncate(value, maxLen) {
   return chars.length <= maxLen ? str : chars.slice(0, maxLen).join('');
 }
 
+function normalizePhone(phone) {
+  if (typeof phone !== 'string') return null;
+  const trimmed = phone.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeUpdatedAt(updatedAt) {
+  return typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : Date.now();
+}
+
 export function createEmptyState() {
   return {
     version: STATE_VERSION,
@@ -139,6 +149,9 @@ export function upsertChat(state, input) {
   const isGroup = typeof input.isGroup === 'boolean' ? input.isGroup : jid.endsWith('@g.us');
   const existingIdx = state.chats.findIndex((chat) => chat.jid === jid);
 
+  const nextPhone = normalizePhone(input.phone);
+  const nextUpdatedAt = normalizeUpdatedAt(input.updatedAt);
+
   let entry;
   if (existingIdx !== -1) {
     const [existing] = state.chats.splice(existingIdx, 1);
@@ -146,7 +159,7 @@ export function upsertChat(state, input) {
       ...existing,
       jid,
       isGroup,
-      phone: input.phone !== undefined ? (input.phone || null) : existing.phone,
+      phone: nextPhone ?? existing.phone,
       name:
         input.name == null || String(input.name).length === 0
           ? existing.name
@@ -154,7 +167,7 @@ export function upsertChat(state, input) {
       lastMessage:
         input.lastMessage == null ? existing.lastMessage : truncate(input.lastMessage, MAX_MSG_LEN),
       unread: input.unread !== undefined ? Boolean(input.unread) : existing.unread,
-      updatedAt: input.updatedAt ?? Date.now(),
+      updatedAt: nextUpdatedAt,
     };
   } else {
     if (!isValidChatId(state.nextChatId)) {
@@ -164,12 +177,12 @@ export function upsertChat(state, input) {
     entry = {
       chatId,
       jid,
-      phone: input.phone || null,
+      phone: nextPhone,
       name: truncate(input.name ?? '', MAX_NAME_LEN),
       lastMessage: truncate(input.lastMessage ?? '', MAX_MSG_LEN),
       isGroup,
       unread: Boolean(input.unread),
-      updatedAt: input.updatedAt ?? Date.now(),
+      updatedAt: nextUpdatedAt,
     };
   }
 
