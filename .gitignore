@@ -1,0 +1,33 @@
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Sessão WhatsApp / Segredos / Tokens (NUNCA commitar em repo pública!)
+auth_info_baileys/
+*baileys_auth*/
+session/
+*.session*
+credentials.json
+token.json
+*.token
+*.pem
+*.key
+*.sock
+.env
+.env.*
+
+# Estado local / pesquisa / temporários
+/tmp/
+.research/
+.bmad-help-setup-modules.toml
+
+# SO / editor
+.DS_Store
+.idea/
+.vscode/
