@@ -42,7 +42,7 @@ Conecta os botões nativos do widget às ações `abrir-wpp` (`chat.chatId`) e `
 ## Invariants & Boundaries
 
 - Binding invariants: `INV-1`, `INV-4`, `INV-8`.
-- Must not change: `chatId` deve vir de `chat.chatId` fechado no closure do listener, nunca de posição no array.
+- Must not change: `chatId` deve vir de `chat.chatId` fechado no closure do listener, nunca de posição no array. Renderizar botões a partir de `data.quickReplies` (fallback padrão de `AD-9`).
 
 ## Verification
 

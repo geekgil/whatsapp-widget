@@ -63,4 +63,5 @@ Verify: Executar `npm test` cobrindo `tests/action.test.mjs` com `xdg-open` stub
 
 ## Notes
 
-- Open question: confirmar runtime única Node ESM vs Python stdlib (`OQ-1`) e uso opcional de `POST /api/notify` em falhas (`OQ-3`).
+- Decision: **OQ-1 (2026-12-21):** runtime única Node.js ESM (`bin/wpp-action.mjs`).
+- Decision: **OQ-3 (2026-12-21):** enviar `POST http://127.0.0.1:8765/api/notify` no PhoneBox **apenas em caso de falha** (bridge desconectada, `chatId` inexistente ou erro de envio), com fallback silencioso se o PhoneBox não responder.

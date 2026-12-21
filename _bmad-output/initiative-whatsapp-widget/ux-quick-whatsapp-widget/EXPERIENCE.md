@@ -40,11 +40,12 @@ Cada item de `data.items` gera um `.chat-card` (com `dataset.chatId = String(cha
 ## Quick reply interaction {#quick-reply-interaction}
 
 - **Linha de respostas (`.replies`):** 4 botões `<button type="button" class="btn-reply">` com `flex-wrap: wrap; gap: 6px` (ou grade 2×2 em larguras `<= 280px`).
-- **Mapeamento fixo v1:**
-  - `1` → etiqueta `Já respondo`
-  - `2` → etiqueta `Em reunião`
-  - `3` → etiqueta `Combinado`
-  - `4` → etiqueta `Pode ligar?`
+- **Mapeamento padrão v1 (dinâmico via `data.quickReplies`):**
+  - `1` → etiqueta `Já respondo` → texto `"já te respondo"`
+  - `2` → etiqueta `Em reunião` → texto `"to em reunião agr, já retorno"`
+  - `3` → etiqueta `Fechou` → texto `"ok, fechou"`
+  - `4` → etiqueta `Me liga` → texto `"Me liga pfvr"`
+  - *Nota de configuração:* o widget **Custom HTML** do PhoneBox (`widgets.json:54`) não permite adicionar campos customizados na tela de Settings. Por isso, a bridge lê `~/.config/phonebox-wpp/replies.json` e publica `data.quickReplies` para o widget renderizar dinamicamente — editar esse único arquivo atualiza rótulos e textos enviados sem recolar o HTML.
 - **Ação e proteção contra toque duplo:**
   - Ao tocar em `(chatId, replyId)`, valida inteiros positivos (`chatId >= 1 && replyId >= 1 && replyId <= 99`) e chama `window.phonebox.run('responder-wpp', chatId * 100 + replyId)`.
   - Aplica trava visual temporária (`data-sending="1"`, texto `Enviando...`, botão `disabled`) por `1500 ms` — ou até novo push chegar atualizando o card.

@@ -79,9 +79,10 @@ Gileade tria mensagens diretas 1:1 do WhatsApp e responde avisos rápidos com 1 
 
 ## Notes
 
-- Assumption: runtime única Node.js ESM para `bin/wpp-action.mjs` (`OQ-1` aberto para confirmação pós-almoço).
-- Assumption: 4 frases rápidas padrão mantidas de `plano-whatsapp-widget.md` (`OQ-2`).
-- Open question: ativar `POST /api/notify` no PhoneBox em falhas de ação (`OQ-3`, dono: Gileade em `E03`).
+- Decision: **OQ-1 (2026-12-21):** runtime única Node.js ESM para `bin/wpp-action.mjs` (substituindo Python).
+- Decision: **OQ-2 (2026-12-21):** 4 respostas rápidas padrão atualizadas para `1: "já te respondo"`, `2: "to em reunião agr, já retorno"`, `3: "ok, fechou"`, `4: "Me liga pfvr"`. Como o widget Custom HTML do PhoneBox (`widgets.json:54`) não aceita campos customizados na UI de configurações, a edição fica em `~/.config/phonebox-wpp/replies.json` (lido pela bridge e enviado em `data.quickReplies` para renderização dinâmica no widget).
+- Decision: **OQ-3 (2026-12-21):** ativar `POST http://127.0.0.1:8765/api/notify` no PhoneBox **apenas em caso de falha** (`wpp-action.mjs` / `bridge.mjs`).
+- Decision: **OQ-4 (2026-12-21):** código de pareamento de 8 dígitos adiado para v2 (manter QR Code no terminal na v1).
 - Decision: adotar licença `MITNC-1.0` (`LICENSE`) conforme escolha do autor [2026-12-21].
 - Decision: incluir `E04` (`epic-sugestoes-llm`) com sugestões sob demanda agnósticas a provedor LLM via `replyId 90..93` [2026-12-21].
 - Reminder: lembrar o usuário de rodar `bmad-project-context` assim que a Story `1.1` criar `package.json`, `src/` e `tests/` (antes de escalar para `1.2`–`4.2`).

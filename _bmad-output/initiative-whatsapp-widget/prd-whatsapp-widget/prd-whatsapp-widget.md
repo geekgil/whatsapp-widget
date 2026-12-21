@@ -178,10 +178,10 @@ stateDiagram-v2
 
 | ID | Questão / Decisão adiada | Dono | Quando decidir |
 | --- | --- | --- | --- |
-| **OQ-1** | Manter `bin/wpp-action.mjs` em Node ESM (recomendado, runtime única) ou voltar para Python stdlib (`wpp_action.py`)? | Gileade | Na revisão pós-almoço antes do `bmad-build` de `E03` |
-| **OQ-2** | Quais 4 frases finais de respostas rápidas usar no dia a dia? (padrão inicial copiado do plano) | Gileade | Antes do primeiro uso real em `E02` |
-| **OQ-3** | Enviar `POST /api/notify` no PhoneBox quando uma resposta rápida falhar (ex.: bridge desconectada ou `chatId` expirado)? | `E03` | No refinamento de `E03` |
-| **OQ-4** | Adicionar suporte opcional a código de pareamento de 8 dígitos (além de QR code) no primeiro setup? | `E01` / v2 | Se o QR no terminal ficar ilegível |
+| **OQ-1** | Runtime única Node.js ESM (`bin/wpp-action.mjs`) vs Python stdlib? | Gileade | **DECIDIDO [2026-12-21]:** Node.js ESM único |
+| **OQ-2** | 4 frases rápidas padrão e edição via config? | Gileade | **DECIDIDO [2026-12-21]:** `1: "já te respondo"`, `2: "to em reunião agr, já retorno"`, `3: "ok, fechou"`, `4: "Me liga pfvr"`. Editáveis em `~/.config/phonebox-wpp/replies.json` (widget `html` do PhoneBox não suporta campos customizados em Settings) |
+| **OQ-3** | Enviar `POST /api/notify` no PhoneBox em falhas de ação? | `E03` | **DECIDIDO [2026-12-21]:** Sim, apenas em falhas |
+| **OQ-4** | Suporte opcional a código de pareamento de 8 dígitos? | `E01` / v2 | **DECIDIDO [2026-12-21]:** Adiado para v2 (QR na v1) |
 
 ### Riscos globais
 - **Risco de bloqueio/ToS (WhatsApp Web não oficial):** mitigado mantendo uso estritamente pessoal, manual (1 toque), sem ACKs extras e sem bots.

@@ -63,3 +63,4 @@ Verify: Executar `npm test` em diretório limpo com `XDG_STATE_HOME` temporário
 ## Notes
 
 - Assumption: `name` truncado em 64 chars e `lastMessage` truncado em 140 chars no helper de upsert (`AD-7`).
+- Decision: `src/config.mjs` carrega `quickReplies` de `~/.config/phonebox-wpp/replies.json` com fallback padrão (`1: já te respondo`, `2: to em reunião agr, já retorno`, `3: ok, fechou`, `4: Me liga pfvr`) (`AD-9`, `OQ-2`).

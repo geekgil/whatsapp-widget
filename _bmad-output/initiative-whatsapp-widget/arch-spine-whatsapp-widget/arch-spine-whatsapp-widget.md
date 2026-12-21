@@ -138,6 +138,12 @@ A v1 inclui **um único componente probabilístico opcional e estritamente sob d
 - **Rule:** Reservar `replyId = 90` para gerar 3 sugestões sob demanda (nunca envia no WhatsApp) e `91..93` para enviar a opção escolhida via `responder-wpp` existente (`chatId * 100 + replyId`). Armazenar `aiSuggestions` atrelado a `lastMessageAt` do chat e invalidar imediatamente quando uma nova mensagem chegar.
 - **Why:** Reutiliza o atalho numérico já existente no PhoneBox sem adicionar shortcuts nem dependências npm.
 
+### AD-9 — Respostas rápidas editáveis via `~/.config/phonebox-wpp/replies.json` `[ADOPTED]`
+- **Binds:** `E01`, `E02`
+- **Prevents:** dessincronia entre rótulos no widget e texto enviado pela bridge, sem depender de campos de config inexistentes no widget `type: "html"` do PhoneBox (`widgets.json:54`).
+- **Rule:** Carregar as 4 respostas rápidas de `${XDG_CONFIG_HOME:-~/.config}/phonebox-wpp/replies.json` (com fallback para os padrões: `1: "já te respondo"`, `2: "to em reunião agr, já retorno"`, `3: "ok, fechou"`, `4: "Me liga pfvr"`) e enviá-las em `PushPayload.quickReplies` (`[{ id, label, text }]`). O widget renderiza os botões dinamicamente a partir desse array (com fallback seguro se ausente).
+- **Why:** Permite editar rótulos e textos em um único arquivo fora do Git, sem precisar recolar HTML no PhoneBox.
+
 ## Consistency conventions
 
 | Concern | Convention |
@@ -220,7 +226,7 @@ erDiagram
 
 | Contract | Status | Owning epic | Canonical path / schema resumo |
 | --- | --- | --- | --- |
-| **`PushPayload` (`whatsapp_recentes`)** | Definido | `E01` | `{ status: "qr_required" \| "reconnecting" \| "connected" \| "logged_out", updatedAt: ms, items: [{ chatId, name, lastMessage, unread, timestamp, hasPhone }] }` — lido via `entry.data` |
+| **`PushPayload` (`whatsapp_recentes`)** | Definido | `E01` | `{ status, updatedAt: ms, aiEnabled: bool, quickReplies: [{ id, label, text }], items: [{ chatId, name, lastMessage, unread, timestamp, hasPhone, aiSuggestions? }] }` — lido via `entry.data` |
 | **Unix Socket `POST /reply`** | Definido | `E01` | `$XDG_RUNTIME_DIR/phonebox-wpp/bridge.sock` (`0600`); req `{ chatId, replyId }` → res `200 { ok: true }` ou `400/404/409/503 { ok: false, code }` |
 | **`state.json` schema v1** | Definido | `E01` | `$XDG_STATE_HOME/phonebox-wpp/state.json` (`0600`); `{ version: 1, nextChatId: int, chats: ChatEntry[] }` |
 | **PhoneBox Shortcuts (`config.json`)** | Definido | `E03` | `abrir-wpp` (`min: 1, max: 9999999, step: 1`, `args: ".../wpp-action.mjs open {value}"`); `responder-wpp` (`min: 101, max: 999999999, step: 1`, `args: ".../wpp-action.mjs reply {value}"`) |
@@ -243,5 +249,7 @@ erDiagram
 
 ## Open questions
 
-- **OQ-1 (Gileade → `E03`):** confirmar runtime única Node.js ESM (`bin/wpp-action.mjs`) vs manter Python stdlib (`wpp_action.py`).
-- **OQ-3 (Gileade → `E03`):** ativar notificação `POST /api/notify` no PhoneBox quando uma resposta rápida falhar?
+- **OQ-1 (DECIDIDO [2026-12-21]):** Node.js ESM único (`bin/wpp-action.mjs`).
+- **OQ-2 (DECIDIDO [2026-12-21]):** respostas editáveis via `~/.config/phonebox-wpp/replies.json` (`AD-9`).
+- **OQ-3 (DECIDIDO [2026-12-21]):** `POST /api/notify` no PhoneBox ativado **apenas em falhas**.
+- **OQ-4 (DECIDIDO [2026-12-21]):** código de pareamento de 8 dígitos adiado para v2.

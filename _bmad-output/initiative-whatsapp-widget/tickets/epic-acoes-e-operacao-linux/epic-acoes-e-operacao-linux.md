@@ -86,5 +86,5 @@ O usuário consegue acionar abrir conversa e responder rápido a partir do paine
 
 ## Notes
 
-- Open question: confirmar runtime única Node ESM vs Python stdlib (`OQ-1`, dono: Gileade).
-- Open question: ativar `POST /api/notify` opcional em caso de falha (`OQ-3`, dono: Gileade).
+- Decision: **OQ-1 (2026-12-21):** runtime única Node.js ESM (`bin/wpp-action.mjs`).
+- Decision: **OQ-3 (2026-12-21):** enviar `POST /api/notify` no PhoneBox **apenas em falhas** de ação.
