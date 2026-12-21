@@ -62,7 +62,7 @@ A bridge local mantém a sessão do WhatsApp ativa e segura no Linux, publicando
 - **E01-REQ-05 — Conexão Baileys v7 e QR:** WHEN no valid session exists, the bridge shall emit `qr_required`, render QR via `qrcode-terminal`, and never call deprecated `printQRInTerminal`.
 - **E01-REQ-06 — Backoff e logout:** IF Baileys disconnects without `DisconnectReason.loggedOut`, THEN the bridge shall emit `reconnecting` and retry with exponential backoff up to `60 s`.
 - **E01-REQ-07 — Sessão revogada:** IF Baileys disconnects with `DisconnectReason.loggedOut`, THEN the bridge shall emit `logged_out` and stop automatic reconnection.
-- **E01-REQ-08 — Suporte PN/LID e filtro 1:1:** WHEN `messages.upsert` fires with `type: "notify"`, the bridge shall accept `@s.whatsapp.net` and `@lid` chats and ignore groups, broadcasts, and newsletters.
+- **E01-REQ-08 — Suporte PN/LID/Grupos:** WHEN `messages.upsert` fires with `type: "notify"`, the bridge shall accept `@s.whatsapp.net`, `@lid`, and `@g.us` chats and ignore broadcasts and newsletters.
 - **E01-REQ-09 — Limpeza por `fromMe`:** WHEN an outbound `fromMe` message arrives for a tracked chat, the bridge shall update `lastMessage` and set `unread` to `false`.
 - **E01-REQ-10 — Push enxuto ao PhoneBox:** WHEN state or connection status changes, the bridge shall POST `{ status, updatedAt, items }` under `64 KiB` to `/api/push/whatsapp_recentes`.
 - **E01-REQ-11 (OKR-1) — Telemetria de latência:** WHEN a push completes, the logger shall record `event`, `status`, `latencyMs`, and `payloadBytes` without message text or phone numbers.
@@ -87,7 +87,7 @@ A bridge local mantém a sessão do WhatsApp ativa e segura no Linux, publicando
 
 - Non-goal: interface HTML do widget (dono: `epic-widget-painel`).
 - Non-goal: CLI `bin/wpp-action.mjs` e serviço `systemd --user` (dono: `epic-acoes-e-operacao-linux`).
-- Non-goal: código de pareamento de 8 dígitos e grupos `@g.us`.
+- Non-goal: código de pareamento de 8 dígitos, status/broadcasts e canais `@newsletter`.
 
 ## References
 

@@ -65,7 +65,7 @@ Gileade tria mensagens diretas 1:1 do WhatsApp e responde avisos rápidos com 1 
 
 ## Boundaries
 
-- Non-goal: grupos (`@g.us`), comunidades, canais (`@newsletter`), status/broadcasts.
+- Non-goal: status/broadcasts (`status@broadcast`) e canais (`@newsletter`).
 - Non-goal: texto livre pelo celular, download de mídia inline, bots/respostas automáticas ou LLM.
 - Non-goal: empacotamento como plugin nativo estágio 2 do PhoneBox.
 
@@ -85,5 +85,6 @@ Gileade tria mensagens diretas 1:1 do WhatsApp e responde avisos rápidos com 1 
 - Decision: **OQ-4 (2026-12-21):** código de pareamento de 8 dígitos adiado para v2 (manter QR Code no terminal na v1).
 - Decision: adotar licença `MITNC-1.0` (`LICENSE`) conforme escolha do autor [2026-12-21].
 - Decision: incluir `E04` (`epic-sugestoes-llm`) com sugestões sob demanda agnósticas a provedor LLM via `replyId 90..93` [2026-12-21].
+- Decision: **Grupos liberados na v1 (2026-12-21):** aceitar totalmente grupos (`@g.us`) com a mesma prioridade de chats pessoais (`AD-2`), exibindo nome do grupo (`groupMetadata` em cache) e remetente na prévia; `abrir-wpp` usa fallback `https://web.whatsapp.com/`.
 - Reminder: lembrar o usuário de rodar `bmad-project-context` assim que a Story `1.1` criar `package.json`, `src/` e `tests/` (antes de escalar para `1.2`–`4.2`).
 - Decision: adotar Node.js 20+ ESM e `@whiskeysockets/baileys >= 7.2.4` por segurança (`GHSA-gr39-hf76-ppfv`) [2026-12-21, headless].

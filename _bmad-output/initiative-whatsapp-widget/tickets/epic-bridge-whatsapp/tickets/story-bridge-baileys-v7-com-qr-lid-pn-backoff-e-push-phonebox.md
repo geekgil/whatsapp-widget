@@ -41,7 +41,7 @@ Implementa `src/bridge.mjs` conectando à conta pessoal do WhatsApp via `@whiske
 - **E01-REQ-05 — Conexão Baileys v7 e QR:** WHEN no valid session exists, the bridge shall emit `qr_required`, render QR via `qrcode-terminal`, and never call deprecated `printQRInTerminal`.
 - **E01-REQ-06 — Backoff e logout:** IF Baileys disconnects without `DisconnectReason.loggedOut`, THEN the bridge shall emit `reconnecting` and retry with exponential backoff up to `60 s`.
 - **E01-REQ-07 — Sessão revogada:** IF Baileys disconnects with `DisconnectReason.loggedOut`, THEN the bridge shall emit `logged_out` and stop automatic reconnection.
-- **E01-REQ-08 — Suporte PN/LID e filtro 1:1:** WHEN `messages.upsert` fires with `type: "notify"`, the bridge shall accept `@s.whatsapp.net` and `@lid` chats and ignore groups, broadcasts, and newsletters.
+- **E01-REQ-08 — Suporte PN/LID/Grupos:** WHEN `messages.upsert` fires with `type: "notify"`, the bridge shall accept `@s.whatsapp.net`, `@lid`, and `@g.us` chats and ignore broadcasts and newsletters.
 - **E01-REQ-09 — Limpeza por `fromMe`:** WHEN an outbound `fromMe` message arrives for a tracked chat, the bridge shall update `lastMessage` and set `unread` to `false`.
 - **E01-REQ-10 — Push enxuto ao PhoneBox:** WHEN state or connection status changes, the bridge shall POST `{ status, updatedAt, items }` under `64 KiB` to `/api/push/whatsapp_recentes`.
 - **E01-REQ-11 (OKR-1) — Telemetria de latência:** WHEN a push completes, the logger shall record `event`, `status`, `latencyMs`, and `payloadBytes` without message text or phone numbers.
@@ -58,7 +58,7 @@ Implementa `src/bridge.mjs` conectando à conta pessoal do WhatsApp via `@whiske
 | E01-REQ-05 | `connection.update` com `{ qr: "..." }` | Push publica `status: "qr_required"`; QR renderizado via `qrcode-terminal` | Teste unitário / execução manual `hitl` |
 | E01-REQ-06 | `connection: "close"` código `500` | Push `status: "reconnecting"`; atrasos crescem exponencialmente até `<= 60 s` | Teste unitário com mock |
 | E01-REQ-07 | `connection: "close"` com `DisconnectReason.loggedOut` | Push `status: "logged_out"`; nenhum retry agendado | Teste unitário com mock |
-| E01-REQ-08 | Mensagens `@s.whatsapp.net`, `@lid`, `@g.us`, `status@broadcast`, `@newsletter` | Apenas as duas primeiras entram em `state.json` (`phone` resolvido via `remoteJidAlt` quando disponível) | Teste unitário |
+| E01-REQ-08 | Mensagens `@s.whatsapp.net`, `@lid`, `@g.us`, `status@broadcast`, `@newsletter` | As três primeiras entram em `state.json` (`isGroup: true` e nome via `groupMetadata` para `@g.us`; `phone` via `remoteJidAlt` em chats pessoais); broadcasts/newsletters ignorados | Teste unitário |
 | E01-REQ-09 | Mensagem `fromMe: true` para chat já rastreado | `lastMessage` inicia com `Você: ` e `unread === false` | Teste unitário |
 | E01-REQ-10/11 | 15 chats com textos de 500 chars cada | Payload truncado `< 16 KiB` (`< 64 KiB`); log contém `latencyMs` e `payloadBytes`, sem PII | Teste integrado com servidor mock |
 

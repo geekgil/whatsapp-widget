@@ -57,7 +57,7 @@ Este PRD define o contrato de produto e os limites entre épicos para o **WhatsA
 
 ### Dentro da v1 (agora)
 - Conexão Baileys v7.2.4+ (ESM, Node 20+) para conta pessoal com QR code no terminal no primeiro pareamento.
-- Fila das últimas 15 conversas 1:1 (`@s.whatsapp.net` e `@lid`), com suporte a `fromMe` para limpar `unread`.
+- Fila das últimas 15 conversas pessoais (`@s.whatsapp.net` e `@lid`) e grupos (`@g.us`), ignorando apenas status/broadcasts e canais (`@newsletter`), com suporte a `fromMe` para limpar `unread`.
 - Publicação de status da conexão (`connected`, `reconnecting`, `qr_required`, `logged_out`) e lista de conversas via `POST http://127.0.0.1:8765/api/push/whatsapp_recentes`.
 - Widget Custom HTML escuro, rolável, à prova de XSS, com 4 respostas rápidas por conversa.
 - Respostas rápidas fixas + botão opcional **sob demanda** `✨ Sugerir` (`replyId = 90`, enviáveis por `91..93`) usando adaptador agnóstico a provedor de LLM (ex.: Gemini Flash-Lite, OpenAI-compatible, Ollama local) — zero chamadas automáticas em segundo plano.
@@ -71,7 +71,7 @@ Este PRD define o contrato de produto e os limites entre épicos para o **WhatsA
 - Migração para plugin nativo estágio 2 do PhoneBox (gatilho: lançamento de `backend`/`bridge` no `ersinkoc/phonebox`).
 
 ### Nunca (não-objetivos permanentes)
-- Disparo em massa, spam ou respostas automáticas sem confirmação humana (bot autônomo).
+- Canais (`@newsletter`), comunidades e status/broadcasts (`status@broadcast`).
 - Chamadas de LLM em segundo plano para todas as mensagens recebidas (somente sob demanda via botão `✨ Sugerir`).
 - Armazenar ou expor chaves de sessão do WhatsApp (`auth_info_baileys/`) ou prévias de mensagens no repositório Git ou em `/tmp`.
 - Abrir porta HTTP na rede local ou colidir com a porta `8766` do PhoneBox Agent.
@@ -149,7 +149,7 @@ stateDiagram-v2
 - **Entrega:** Serviço Node.js ESM com Baileys `>= 7.2.4`, QR no terminal, suporte a `@s.whatsapp.net`/`@lid` e `fromMe`, `chatId` monotônico persistente em XDG `0700`/`0600`, backoff exponencial, servidor de IPC em Unix socket (`bridge.sock`) e push para `POST /api/push/whatsapp_recentes` (`< 64 KiB`).
 - **Outcome verificável:** Nova mensagem 1:1 atualiza `state.json` e `/api/push/whatsapp_recentes` com `chatId` estável; chamada `/reply` pelo socket envia resposta e limpa `unread`.
 - **Depende de:** nenhum (primeiro épico).
-- *Saved for this epic:* não usar `printQRInTerminal`; ignorar grupos/broadcasts/newsletters; não reativar ACKs de entrega; truncar preview em 140 chars; manter máximo de 15 conversas.
+- *Saved for this epic:* não usar `printQRInTerminal`; aceitar chats pessoais (`@s.whatsapp.net`/`@lid`) e grupos (`@g.us`, exibindo nome do grupo via `groupMetadata` em cache e `Remetente: msg`), ignorando broadcasts/status/newsletters; não reativar ACKs de entrega; truncar preview em 140 chars; manter máximo de 15 conversas.
 
 ### E02: Widget Custom HTML no Painel PhoneBox
 - **Capabilities:** `CAP-2` (`OKR-1`, `OKR-2`, `OKR-3`)

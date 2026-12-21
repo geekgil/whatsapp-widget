@@ -98,11 +98,11 @@ A v1 inclui **um único componente probabilístico opcional e estritamente sob d
 - **Rule:** O repositório declara `"type": "module"` em `package.json`, `engines.node >= 20`, dependência `@whiskeysockets/baileys >= 7.2.4`, renderização manual de QR via `qrcode-terminal` no evento `connection.update` e reconexão com backoff exponencial + jitter (2 s → 60 s), parando em `DisconnectReason.loggedOut`.
 - **Why:** Única forma suportada e segura de executar Baileys em 2026-12.
 
-### AD-2 — Suporte dual a JIDs PN (`@s.whatsapp.net`) e LID (`@lid`)
+### AD-2 — Suporte a JIDs PN (`@s.whatsapp.net`), LID (`@lid`) e Grupos (`@g.us`)
 - **Binds:** `E01`, `E03`
-- **Prevents:** descarte silencioso de conversas diretas 1:1 e geração de links `web.whatsapp.com/send?phone=<LID>` inválidos.
-- **Rule:** A bridge aceita apenas JIDs terminados em `@s.whatsapp.net` ou `@lid` (rejeitando `@g.us`, `status@broadcast`, `@broadcast`, `@newsletter`). Armazena o `jid` canônico para `sock.sendMessage(jid, { text })` e resolve `phone` separadamente a partir de `remoteJid`, `remoteJidAlt` ou `sock.signalRepository.lidMapping.getPNForLID`.
-- **Why:** O WhatsApp e o Baileys v7 migraram sessões diretas para `@lid`; sem isso, conversas reais somem do widget.
+- **Prevents:** descarte silencioso de conversas diretas `@lid` ou grupos importantes (`@g.us`) e geração de links `web.whatsapp.com/send?phone=<LID/GID>` inválidos.
+- **Rule:** A bridge aceita JIDs terminados em `@s.whatsapp.net`, `@lid` e `@g.us` (rejeitando `status@broadcast`, `@broadcast`, `@newsletter`). Armazena o `jid` canônico e `isGroup` (`jid.endsWith('@g.us')`) para `sock.sendMessage(jid, { text })`; em grupos, resolve o nome via `sock.groupMetadata(jid)` com cache em memória e prefixa a prévia com o nome do remetente (`pushName`). Para chats pessoais, resolve `phone` via `remoteJid`/`remoteJidAlt`/`lidMapping`.
+- **Why:** Grupos têm a mesma prioridade que chats pessoais para o usuário; `sendMessage` funciona igual nos três formatos e `abrir-wpp` cai no fallback seguro `https://web.whatsapp.com/` quando não há E.164.
 
 ### AD-3 — `chatId` inteiro monotônico persistente
 - **Binds:** `all`
@@ -226,7 +226,7 @@ erDiagram
 
 | Contract | Status | Owning epic | Canonical path / schema resumo |
 | --- | --- | --- | --- |
-| **`PushPayload` (`whatsapp_recentes`)** | Definido | `E01` | `{ status, updatedAt: ms, aiEnabled: bool, quickReplies: [{ id, label, text }], items: [{ chatId, name, lastMessage, unread, timestamp, hasPhone, aiSuggestions? }] }` — lido via `entry.data` |
+| **`PushPayload` (`whatsapp_recentes`)** | Definido | `E01` | `{ status, updatedAt: ms, aiEnabled: bool, quickReplies: [{ id, label, text }], items: [{ chatId, name, lastMessage, unread, timestamp, isGroup, hasPhone, aiSuggestions? }] }` — lido via `entry.data` |
 | **Unix Socket `POST /reply`** | Definido | `E01` | `$XDG_RUNTIME_DIR/phonebox-wpp/bridge.sock` (`0600`); req `{ chatId, replyId }` → res `200 { ok: true }` ou `400/404/409/503 { ok: false, code }` |
 | **`state.json` schema v1** | Definido | `E01` | `$XDG_STATE_HOME/phonebox-wpp/state.json` (`0600`); `{ version: 1, nextChatId: int, chats: ChatEntry[] }` |
 | **PhoneBox Shortcuts (`config.json`)** | Definido | `E03` | `abrir-wpp` (`min: 1, max: 9999999, step: 1`, `args: ".../wpp-action.mjs open {value}"`); `responder-wpp` (`min: 101, max: 999999999, step: 1`, `args: ".../wpp-action.mjs reply {value}"`) |
