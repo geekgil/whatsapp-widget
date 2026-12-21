@@ -1,0 +1,28 @@
+# Iniciativa WhatsApp Widget para PhoneBox — Breakdown em épicos.
+# Ordem das tabelas = ordem de construção. `id` é permanente.
+
+[[epic]]
+id = 1
+slug = "epic-bridge-whatsapp"
+title = "Bridge WhatsApp Baileys v7 e Push para o PhoneBox"
+description = "Conecta à conta pessoal via Baileys v7 ESM, mantém até 15 conversas 1:1 com chatId monotônico seguro em XDG, expõe Unix socket /reply e publica em /api/push/whatsapp_recentes."
+covers = ["CAP-1"]
+okrs = ["OKR-1", "OKR-2", "OKR-3"]
+
+[[epic]]
+id = 2
+slug = "epic-widget-painel"
+title = "Widget Custom HTML no Painel PhoneBox"
+description = "Renderiza conversas recentes, status de conexão e 4 respostas rápidas em fragmento HTML escuro, rolável e à prova de XSS usando window.phonebox.on('push')."
+covers = ["CAP-2"]
+okrs = ["OKR-1", "OKR-2", "OKR-3"]
+after = [{ epic = 1, needs = "contrato PushPayload em whatsapp_recentes e encoding chatId * 100 + replyId" }]
+
+[[epic]]
+id = 3
+slug = "epic-acoes-e-operacao-linux"
+title = "Dispatcher de Ações e Operação Linux (systemd --user)"
+description = "Executa abrir-wpp e responder-wpp sem porta 8766 (via Unix socket 0600 e xdg-open validado) e empacota a instalação idempotente do serviço systemd --user."
+covers = ["CAP-3"]
+okrs = ["OKR-2", "OKR-3"]
+after = [{ epic = 1, needs = "contrato de Unix socket /reply e state.json v1" }]

@@ -1,0 +1,66 @@
+# Epic 1: Bridge WhatsApp Baileys v7 e Push para o PhoneBox
+
+[[entry]]
+id = 1
+type = "story"
+title = "Núcleo ESM, codec chatId e estado atômico XDG"
+description = "Cria o projeto Node.js 20+ ESM com config compartilhado, codec numérico monotônico (chatId * 100 + replyId) e persistência atômica 0700/0600 em XDG com testes."
+verify = "npm test passa validando encode/decode, limites, monotonicidade de chatId, teto de 15 conversas, recuperação de JSON corrompido e permissões 0600."
+covers = ["E01-REQ-01", "E01-REQ-02", "E01-REQ-03", "E01-REQ-04"]
+okrs = ["OKR-2", "OKR-3"]
+invariants = ["INV-1", "INV-3", "INV-5"]
+context = [
+  "_bmad-output/initiative-whatsapp-widget/arch-spine-whatsapp-widget/arch-spine-whatsapp-widget.md",
+  "_bmad-output/research/phonebox-baileys-integracao.md"
+]
+references = [
+  "architecture — _bmad-output/initiative-whatsapp-widget/arch-spine-whatsapp-widget/arch-spine-whatsapp-widget.md (AD-1, AD-3, AD-6)",
+  "research — _bmad-output/research/phonebox-baileys-integracao.md"
+]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Bridge Baileys v7 com QR, LID/PN, backoff e push PhoneBox"
+description = "Implementa src/bridge.mjs conectando via @whiskeysockets/baileys >= 7.2.4 com QR manual, backoff exponencial, filtro 1:1 PN/LID, fromMe e push enxuto com telemetria sem PII."
+verify = "Simulando mensagens PN/LID/fromMe e desconexões, a bridge publica {status, updatedAt, items} < 64 KiB em /api/push/whatsapp_recentes e loga latencyMs sem PII."
+covers = ["E01-REQ-05", "E01-REQ-06", "E01-REQ-07", "E01-REQ-08", "E01-REQ-09", "E01-REQ-10", "E01-REQ-11"]
+okrs = ["OKR-1", "OKR-3"]
+invariants = ["INV-1", "INV-3", "INV-5", "INV-7", "INV-8"]
+context = [
+  "_bmad-output/initiative-whatsapp-widget/arch-spine-whatsapp-widget/arch-spine-whatsapp-widget.md",
+  "_bmad-output/research/phonebox-baileys-integracao.md"
+]
+references = [
+  "architecture — _bmad-output/initiative-whatsapp-widget/arch-spine-whatsapp-widget/arch-spine-whatsapp-widget.md (AD-1, AD-2, AD-7)",
+  "research — _bmad-output/research/phonebox-baileys-integracao.md"
+]
+after = [1]
+hitl = true
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "IPC Unix socket 0600 para respostas rápidas (/reply)"
+description = "Expõe POST /reply exclusivamente em bridge.sock (0600) na bridge, enviando a resposta ao jid correto via chatId estável e rejeitando IDs ausentes ou desconexão com segurança."
+verify = "Teste de integração envia nova mensagem concorrente antes de POST /reply no socket 0600 e confirma envio ao chatId original e erro 404 para chatId inexistente."
+covers = ["E01-REQ-12", "E01-REQ-13"]
+okrs = ["OKR-2", "OKR-3"]
+invariants = ["INV-1", "INV-2", "INV-8"]
+context = [
+  "_bmad-output/initiative-whatsapp-widget/arch-spine-whatsapp-widget/arch-spine-whatsapp-widget.md",
+  "_bmad-output/research/phonebox-baileys-integracao.md"
+]
+references = [
+  "architecture — _bmad-output/initiative-whatsapp-widget/arch-spine-whatsapp-widget/arch-spine-whatsapp-widget.md (AD-3, AD-4)"
+]
+after = [1, 2]
+hitl = false
+risk = "high"
+refine = true
