@@ -1,0 +1,22 @@
+{
+  "shortcuts": [
+    {
+      "id": "abrir-wpp",
+      "label": "Abrir WPP",
+      "cmd": "__NODE_BIN__",
+      "args": "__REPO_DIR__/bin/wpp-action.mjs open {value}",
+      "min": 1,
+      "max": 9999999,
+      "step": 1
+    },
+    {
+      "id": "responder-wpp",
+      "label": "Responder WPP",
+      "cmd": "__NODE_BIN__",
+      "args": "__REPO_DIR__/bin/wpp-action.mjs reply {value}",
+      "min": 101,
+      "max": 999999999,
+      "step": 1
+    }
+  ]
+}
