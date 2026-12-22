@@ -25,6 +25,8 @@ const NOTIFY_TIMEOUT_MS = 1_500;
 
 const ERROR_MESSAGES = Object.freeze({
   NO_CHAT: 'Conversa não encontrada na fila recente do WhatsApp.',
+  NO_SUGGESTION: 'Sugestão expirada (nova mensagem chegou). Gere novamente.',
+  LLM_FAILED: 'Não foi possível gerar sugestões de IA agora.',
   BAD_REPLY: 'Opção de resposta rápida inválida.',
   DISCONNECTED: 'Bridge do WhatsApp desconectada.',
   SOCKET_UNREACHABLE: 'Serviço phonebox-wpp indisponível.',

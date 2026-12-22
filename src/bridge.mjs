@@ -23,9 +23,17 @@ import {
   saveState,
   upsertChat,
 } from './state.mjs';
+import {
+  AI_SUGGEST_CHOICE_IDS,
+  AI_SUGGEST_TRIGGER_ID,
+  DEFAULT_LLM_TIMEOUT_MS,
+  generateReplySuggestions,
+  isLlmEnabled,
+} from './llm-suggest.mjs';
 
 export const MAX_PUSH_BYTES = 64 * 1024;
 export const MAX_IPC_BODY_BYTES = 1024;
+export const MAX_CONTEXT_MESSAGES = 6;
 export const BASE_BACKOFF_MS = 2_000;
 export const MAX_BACKOFF_MS = 60_000;
 export const DEFAULT_PUSH_TIMEOUT_MS = 5_000;
@@ -165,6 +173,7 @@ export function buildPushPayload({
   state,
   quickReplies,
   aiEnabled = false,
+  aiSuggestionsByChatId = null,
   updatedAt = Date.now(),
 }) {
   const chats = Array.isArray(state?.chats) ? state.chats.slice(0, MAX_CHATS) : [];
@@ -173,15 +182,29 @@ export function buildPushPayload({
     updatedAt,
     aiEnabled: Boolean(aiEnabled),
     quickReplies: Array.isArray(quickReplies) ? quickReplies : [],
-    items: chats.map((chat) => ({
-      chatId: chat.chatId,
-      name: chat.name,
-      lastMessage: chat.lastMessage,
-      unread: chat.unread,
-      timestamp: chat.updatedAt,
-      isGroup: chat.isGroup,
-      hasPhone: isValidE164Phone(chat.phone),
-    })),
+    items: chats.map((chat) => {
+      const item = {
+        chatId: chat.chatId,
+        name: chat.name,
+        lastMessage: chat.lastMessage,
+        unread: chat.unread,
+        timestamp: chat.updatedAt,
+        isGroup: chat.isGroup,
+        hasPhone: isValidE164Phone(chat.phone),
+      };
+      if (aiEnabled && aiSuggestionsByChatId instanceof Map) {
+        const record = aiSuggestionsByChatId.get(chat.chatId);
+        if (
+          record &&
+          record.messageUpdatedAt === chat.updatedAt &&
+          Array.isArray(record.suggestions) &&
+          record.suggestions.length === 3
+        ) {
+          item.aiSuggestions = [...record.suggestions];
+        }
+      }
+      return item;
+    }),
   };
 }
 
@@ -385,9 +408,46 @@ export function createBridge(options = {}) {
   const clearTimeoutFn = options.clearTimeoutFn ?? clearTimeout;
   const random = options.random ?? Math.random;
   const now = options.now ?? Date.now;
+  const llmTimeoutMs = options.llmTimeoutMs ?? DEFAULT_LLM_TIMEOUT_MS;
+  const suggestImpl = options.suggestImpl ?? generateReplySuggestions;
 
   const state = loadState(env);
   const groupNameCache = new Map();
+  const recentMessagesByChatId = new Map();
+  const aiSuggestionsByChatId = new Map();
+  const chatRevisionByChatId = new Map();
+
+  function isAiActive() {
+    return options.aiEnabled !== undefined ? Boolean(options.aiEnabled) : isLlmEnabled(env);
+  }
+
+  function getChatRevision(chatId) {
+    return chatRevisionByChatId.get(chatId) ?? 0;
+  }
+
+  function bumpChatRevision(chatId) {
+    const next = getChatRevision(chatId) + 1;
+    chatRevisionByChatId.set(chatId, next);
+    return next;
+  }
+
+  function appendChatContextMessage(chatId, entry) {
+    const list = recentMessagesByChatId.get(chatId) ?? [];
+    list.push(entry);
+    if (list.length > MAX_CONTEXT_MESSAGES) {
+      list.splice(0, list.length - MAX_CONTEXT_MESSAGES);
+    }
+    recentMessagesByChatId.set(chatId, list);
+  }
+
+  function pruneEphemeralChatMaps() {
+    const activeIds = new Set(state.chats.map((c) => c.chatId));
+    for (const map of [recentMessagesByChatId, aiSuggestionsByChatId, chatRevisionByChatId]) {
+      for (const key of map.keys()) {
+        if (!activeIds.has(key)) map.delete(key);
+      }
+    }
+  }
 
   let status = 'connecting';
   let reconnectAttempt = 0;
@@ -412,7 +472,8 @@ export function createBridge(options = {}) {
       status,
       state,
       quickReplies,
-      aiEnabled: false,
+      aiEnabled: isAiActive(),
+      aiSuggestionsByChatId,
       updatedAt: now(),
     });
     const { body, payloadBytes, itemCount } = serializePushPayload(payload);
@@ -583,6 +644,16 @@ export function createBridge(options = {}) {
         updatedAt,
       });
 
+      aiSuggestionsByChatId.delete(entry.chatId);
+      bumpChatRevision(entry.chatId);
+      appendChatContextMessage(entry.chatId, {
+        fromMe,
+        sender: !fromMe && pushName.length > 0 ? pushName : null,
+        text,
+        timestamp: entry.updatedAt,
+      });
+      pruneEphemeralChatMaps();
+
       changed = true;
       logger.info({
         event: 'message_upsert',
@@ -617,6 +688,143 @@ export function createBridge(options = {}) {
       return { httpStatus: 400, body: { ok: false, code: 'BAD_REPLY' } };
     }
 
+    if (replyId === AI_SUGGEST_TRIGGER_ID) {
+      if (!isAiActive()) {
+        logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'BAD_REPLY' });
+        return { httpStatus: 400, body: { ok: false, code: 'BAD_REPLY' } };
+      }
+      if (status !== 'connected' || !sock) {
+        logger.warn({ event: 'reply_rejected', chatId, replyId, status, code: 'DISCONNECTED' });
+        return { httpStatus: 503, body: { ok: false, code: 'DISCONNECTED' } };
+      }
+      const chat = findChatById(state, chatId);
+      if (!chat) {
+        logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'NO_CHAT' });
+        return { httpStatus: 404, body: { ok: false, code: 'NO_CHAT' } };
+      }
+
+      const snapshotUpdatedAt = chat.updatedAt;
+      const snapshotRevision = getChatRevision(chatId);
+      const contextMessages = [...(recentMessagesByChatId.get(chatId) ?? [])];
+      const start = performance.now();
+
+      let suggestions;
+      try {
+        suggestions = await suggestImpl({
+          chat,
+          messages: contextMessages,
+          env,
+          fetchImpl,
+          timeoutMs: llmTimeoutMs,
+        });
+      } catch (err) {
+        const latencyMs = Math.round((performance.now() - start) * 100) / 100;
+        logger.warn({
+          event: 'llm_suggest_failed',
+          chatId,
+          latencyMs,
+          errorCode: err?.code || err?.name || 'LLM_ERROR',
+          upstreamStatus: err?.httpStatus ?? null,
+        });
+        return { httpStatus: 502, body: { ok: false, code: 'LLM_FAILED' } };
+      }
+
+      const latencyMs = Math.round((performance.now() - start) * 100) / 100;
+      const currentChat = findChatById(state, chatId);
+      if (!currentChat) {
+        logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'NO_CHAT' });
+        return { httpStatus: 404, body: { ok: false, code: 'NO_CHAT' } };
+      }
+      if (
+        currentChat.updatedAt !== snapshotUpdatedAt ||
+        getChatRevision(chatId) !== snapshotRevision
+      ) {
+        aiSuggestionsByChatId.delete(chatId);
+        logger.info({ event: 'llm_suggest_invalidated', chatId, latencyMs });
+        return { httpStatus: 409, body: { ok: false, code: 'NO_SUGGESTION' } };
+      }
+
+      aiSuggestionsByChatId.set(chatId, {
+        messageUpdatedAt: currentChat.updatedAt,
+        revision: snapshotRevision,
+        suggestions,
+      });
+      logger.info({ event: 'llm_suggest_ok', chatId, latencyMs });
+      await pushState();
+      return { httpStatus: 200, body: { ok: true } };
+    }
+
+    if (AI_SUGGEST_CHOICE_IDS.includes(replyId)) {
+      if (!isAiActive()) {
+        logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'BAD_REPLY' });
+        return { httpStatus: 400, body: { ok: false, code: 'BAD_REPLY' } };
+      }
+      if (status !== 'connected' || !sock || typeof sock.sendMessage !== 'function') {
+        logger.warn({ event: 'reply_rejected', chatId, replyId, status, code: 'DISCONNECTED' });
+        return { httpStatus: 503, body: { ok: false, code: 'DISCONNECTED' } };
+      }
+      const chat = findChatById(state, chatId);
+      if (!chat) {
+        logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'NO_CHAT' });
+        return { httpStatus: 404, body: { ok: false, code: 'NO_CHAT' } };
+      }
+
+      const record = aiSuggestionsByChatId.get(chatId);
+      const choiceIndex = replyId - AI_SUGGEST_CHOICE_IDS[0];
+      const chosenText =
+        record &&
+        record.messageUpdatedAt === chat.updatedAt &&
+        record.revision === getChatRevision(chatId)
+          ? record.suggestions?.[choiceIndex]
+          : null;
+
+      if (typeof chosenText !== 'string' || chosenText.length === 0) {
+        aiSuggestionsByChatId.delete(chatId);
+        logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'NO_SUGGESTION' });
+        return { httpStatus: 404, body: { ok: false, code: 'NO_SUGGESTION' } };
+      }
+
+      try {
+        await sock.sendMessage(chat.jid, { text: chosenText });
+      } catch (err) {
+        logger.error({
+          event: 'reply_send_failed',
+          chatId,
+          replyId,
+          status,
+          errorCode: err?.code || err?.name || 'SEND_ERROR',
+        });
+        return { httpStatus: 503, body: { ok: false, code: 'DISCONNECTED' } };
+      }
+
+      aiSuggestionsByChatId.delete(chatId);
+      bumpChatRevision(chatId);
+
+      if (findChatById(state, chat.chatId)) {
+        const updatedEntry = upsertChat(state, {
+          jid: chat.jid,
+          phone: chat.phone,
+          name: chat.name,
+          isGroup: chat.isGroup,
+          lastMessage: `Você: ${chosenText}`,
+          unread: false,
+          updatedAt: now(),
+        });
+        appendChatContextMessage(chat.chatId, {
+          fromMe: true,
+          sender: null,
+          text: chosenText,
+          timestamp: updatedEntry.updatedAt,
+        });
+        pruneEphemeralChatMaps();
+        saveState(state, env);
+        await pushState();
+      }
+
+      logger.info({ event: 'reply_sent', chatId, replyId });
+      return { httpStatus: 200, body: { ok: true } };
+    }
+
     const quickReplies = loadQuickReplies(env);
     const reply = quickReplies.find((item) => item.id === replyId);
     if (!reply) {
@@ -648,8 +856,11 @@ export function createBridge(options = {}) {
       return { httpStatus: 503, body: { ok: false, code: 'DISCONNECTED' } };
     }
 
+    aiSuggestionsByChatId.delete(chat.chatId);
+    bumpChatRevision(chat.chatId);
+
     if (findChatById(state, chat.chatId)) {
-      upsertChat(state, {
+      const updatedEntry = upsertChat(state, {
         jid: chat.jid,
         phone: chat.phone,
         name: chat.name,
@@ -658,6 +869,13 @@ export function createBridge(options = {}) {
         unread: false,
         updatedAt: now(),
       });
+      appendChatContextMessage(chat.chatId, {
+        fromMe: true,
+        sender: null,
+        text: reply.text,
+        timestamp: updatedEntry.updatedAt,
+      });
+      pruneEphemeralChatMaps();
       saveState(state, env);
       await pushState();
     }
