@@ -1,0 +1,399 @@
+<style>
+  .pb-wpp-root,
+  .pb-wpp-root * {
+    box-sizing: border-box;
+  }
+
+  .pb-wpp-root {
+    height: 100vh;
+    width: 100%;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    color: #eef2f6;
+    font-family: Roboto, "Segoe UI", system-ui, sans-serif;
+  }
+
+  .pb-wpp-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.03);
+    color: #eef2f6;
+  }
+
+  .pb-wpp-bar-status {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .pb-wpp-bar .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #64748b;
+    display: inline-block;
+    margin-right: 6px;
+    flex-shrink: 0;
+  }
+
+  .pb-wpp-bar.connected .dot {
+    background: #25d366;
+  }
+
+  .pb-wpp-bar.reconnecting,
+  .pb-wpp-bar.qr_required {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+  }
+
+  .pb-wpp-bar.reconnecting .dot,
+  .pb-wpp-bar.qr_required .dot {
+    background: #f59e0b;
+  }
+
+  .pb-wpp-bar.logged_out {
+    background: rgba(239, 68, 68, 0.18);
+    color: #fca5a5;
+  }
+
+  .pb-wpp-bar.logged_out .dot {
+    background: #ef4444;
+  }
+
+  .badge-unread {
+    background: rgba(37, 211, 102, 0.18);
+    color: #4ade80;
+    border-radius: 999px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    flex-shrink: 0;
+  }
+
+  .pb-wpp-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    touch-action: pan-y;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .empty {
+    color: #94a3b8;
+    font-size: 12.5px;
+    text-align: center;
+    padding: 36px 12px;
+  }
+
+  .chat-card {
+    background: rgba(255, 255, 255, 0.055);
+    border-radius: 10px;
+    padding: 8px 10px;
+    border-left: 3px solid transparent;
+  }
+
+  .chat-card.unread {
+    border-left-color: #25d366;
+  }
+
+  .chat-open {
+    width: 100%;
+    min-height: 44px;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    display: block;
+  }
+
+  .chat-open:disabled {
+    cursor: default;
+  }
+
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #eef2f6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .time {
+    font-size: 10.5px;
+    color: #94a3b8;
+    flex-shrink: 0;
+  }
+
+  .msg {
+    font-size: 12px;
+    color: #cbd5e1;
+    margin: 4px 0 8px 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+  }
+
+  .replies {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  @media (max-width: 280px) {
+    .replies {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .btn-reply {
+    min-height: 30px;
+    background: rgba(37, 211, 102, 0.14);
+    color: #4ade80;
+    border: 1px solid rgba(37, 211, 102, 0.32);
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 500;
+    font-family: inherit;
+    padding: 4px 8px;
+    cursor: pointer;
+  }
+
+  .btn-reply:hover:not(:disabled) {
+    background: rgba(37, 211, 102, 0.25);
+  }
+
+  .btn-reply:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+</style>
+
+<div class="pb-wpp-root">
+  <div id="pb-wpp-bar" class="pb-wpp-bar" aria-live="polite"></div>
+  <div id="pb-wpp-list" class="pb-wpp-list"></div>
+</div>
+
+<script>
+  (function () {
+    const MAX_CHAT_ID = 9999999;
+    const DEFAULT_QUICK_REPLIES = [
+      { id: 1, label: 'Já respondo', text: 'já te respondo' },
+      { id: 2, label: 'Em reunião', text: 'to em reunião agr, já retorno' },
+      { id: 3, label: 'Ok, fechou', text: 'ok, fechou' },
+      { id: 4, label: 'Me liga', text: 'Me liga pfvr' },
+    ];
+
+    const STATUS_COPY = {
+      connected: 'WhatsApp conectado',
+      reconnecting: 'Reconectando ao WhatsApp...',
+      qr_required: 'Pareie no terminal (QR Code)',
+      logged_out: 'Sessão desconectada. Reautentique no PC.',
+    };
+
+    const WAITING_COPY = 'Aguardando dados do PhoneBox...';
+    const EMPTY_COPY = 'Nenhuma conversa recente.';
+
+    const barEl = document.getElementById('pb-wpp-bar');
+    const listEl = document.getElementById('pb-wpp-list');
+
+    function formatTime(ts) {
+      if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+        try {
+          return new Date(ts).toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+        } catch {
+          return '';
+        }
+      }
+      if (typeof ts === 'string') {
+        return ts.slice(0, 16);
+      }
+      return '';
+    }
+
+    function normalizeQuickReplies(rawReplies) {
+      if (!Array.isArray(rawReplies) || rawReplies.length === 0) {
+        return DEFAULT_QUICK_REPLIES;
+      }
+      const seen = new Set();
+      const valid = [];
+      for (const item of rawReplies) {
+        if (!item || typeof item !== 'object') continue;
+        if (!Number.isInteger(item.id) || item.id < 1 || item.id > 89) continue;
+        if (seen.has(item.id)) continue;
+        const label = typeof item.label === 'string' ? item.label.trim() : '';
+        if (!label) continue;
+        seen.add(item.id);
+        valid.push({ id: item.id, label });
+      }
+      return valid.length > 0 ? valid : DEFAULT_QUICK_REPLIES;
+    }
+
+    function extractPayload(pushMap) {
+      if (!pushMap || typeof pushMap !== 'object') return null;
+      const entry = pushMap.whatsapp_recentes;
+      if (!entry || typeof entry !== 'object') return null;
+      const data = entry.data;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+      return data;
+    }
+
+    function renderBanner(data, items) {
+      const status = typeof data?.status === 'string' ? data.status : '';
+      const knownStatus = Object.prototype.hasOwnProperty.call(STATUS_COPY, status) ? status : '';
+
+      barEl.className = knownStatus ? 'pb-wpp-bar ' + knownStatus : 'pb-wpp-bar';
+      barEl.textContent = '';
+
+      const left = document.createElement('div');
+      left.className = 'pb-wpp-bar-status';
+
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      left.appendChild(dot);
+
+      const copy = knownStatus ? STATUS_COPY[knownStatus] : WAITING_COPY;
+      left.appendChild(document.createTextNode(copy));
+      barEl.appendChild(left);
+
+      if (knownStatus === 'connected') {
+        let unreadCount = 0;
+        for (const item of items) {
+          if (item && item.unread === true) unreadCount += 1;
+        }
+        if (unreadCount > 0) {
+          const badge = document.createElement('span');
+          badge.className = 'badge-unread';
+          badge.textContent = unreadCount + (unreadCount === 1 ? ' não lida' : ' não lidas');
+          barEl.appendChild(badge);
+        }
+      }
+    }
+
+    function renderEmpty(message) {
+      listEl.textContent = '';
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = message;
+      listEl.appendChild(empty);
+    }
+
+    function renderPayload(data) {
+      if (!barEl || !listEl) return;
+
+      if (!data) {
+        renderBanner(null, []);
+        renderEmpty(WAITING_COPY);
+        return;
+      }
+
+      const rawItems = Array.isArray(data.items) ? data.items : [];
+      const items = rawItems.filter(
+        (item) =>
+          item &&
+          typeof item === 'object' &&
+          Number.isInteger(item.chatId) &&
+          item.chatId >= 1 &&
+          item.chatId <= MAX_CHAT_ID,
+      );
+
+      renderBanner(data, items);
+
+      if (items.length === 0) {
+        renderEmpty(EMPTY_COPY);
+        return;
+      }
+
+      const quickReplies = normalizeQuickReplies(data.quickReplies);
+      const isConnected = data.status === 'connected';
+
+      listEl.textContent = '';
+
+      for (const chat of items) {
+        const displayName =
+          typeof chat.name === 'string' && chat.name.trim().length > 0 ? chat.name : 'Contato';
+        const previewText = typeof chat.lastMessage === 'string' ? chat.lastMessage : '';
+
+        const card = document.createElement('div');
+        card.className = chat.unread === true ? 'chat-card unread' : 'chat-card';
+        card.dataset.chatId = String(chat.chatId);
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'chat-open';
+        openBtn.setAttribute('aria-label', 'Abrir conversa com ' + displayName);
+
+        const header = document.createElement('div');
+        header.className = 'header';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'name';
+        nameEl.textContent = displayName;
+
+        const timeEl = document.createElement('span');
+        timeEl.className = 'time';
+        timeEl.textContent = formatTime(chat.timestamp);
+
+        header.appendChild(nameEl);
+        header.appendChild(timeEl);
+
+        const msgEl = document.createElement('div');
+        msgEl.className = 'msg';
+        msgEl.textContent = previewText;
+
+        openBtn.appendChild(header);
+        openBtn.appendChild(msgEl);
+        card.appendChild(openBtn);
+
+        const repliesEl = document.createElement('div');
+        repliesEl.className = 'replies';
+
+        for (const reply of quickReplies) {
+          const replyBtn = document.createElement('button');
+          replyBtn.type = 'button';
+          replyBtn.className = 'btn-reply';
+          replyBtn.textContent = reply.label;
+          replyBtn.disabled = !isConnected;
+          replyBtn.setAttribute('aria-label', 'Responder "' + reply.label + '" para ' + displayName);
+          repliesEl.appendChild(replyBtn);
+        }
+
+        card.appendChild(repliesEl);
+        listEl.appendChild(card);
+      }
+    }
+
+    renderPayload(null);
+
+    if (window.phonebox && typeof window.phonebox.on === 'function') {
+      window.phonebox.on('push', function (pushMap) {
+        renderPayload(extractPayload(pushMap));
+      });
+    }
+  })();
+</script>
