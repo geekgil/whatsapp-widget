@@ -4,6 +4,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { encodeReply } from '../src/codec.mjs';
+import { DEFAULT_QUICK_REPLIES, MAX_CHAT_ID, PUSH_KEY } from '../src/config.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WIDGET_PATH = path.resolve(__dirname, '../widget/widget_wpp.html');
@@ -194,6 +196,12 @@ export function mountWidgetFragment(options = {}) {
   };
 }
 
+function extractWidgetDefaultQuickReplies(html) {
+  const match = html.match(/const\s+DEFAULT_QUICK_REPLIES\s*=\s*(\[[\s\S]*?\]);/);
+  assert.ok(match, 'DEFAULT_QUICK_REPLIES array must exist in widget_wpp.html');
+  return JSON.parse(JSON.stringify(vm.runInNewContext(`(${match[1]})`)));
+}
+
 describe('widget Custom HTML fragment & XSS-safe push rendering (Story 2.1)', () => {
   it('E02-REQ-01: omits document wrappers and declares overflow-y: auto and touch-action: pan-y on .pb-wpp-list', () => {
     const html = fs.readFileSync(WIDGET_PATH, 'utf8');
@@ -211,11 +219,9 @@ describe('widget Custom HTML fragment & XSS-safe push rendering (Story 2.1)', ()
   it('E02-REQ-02, E02-REQ-03 & E02-REQ-04: subscribes to phonebox.on("push") and renders exact EXPERIENCE.md states', () => {
     const mounted = mountWidgetFragment();
 
-    // Initial waiting state before any push envelope arrives
     assert.equal(mounted.bar.textContent, 'Aguardando dados do PhoneBox...');
     assert.equal(mounted.list.textContent, 'Aguardando dados do PhoneBox...');
 
-    // Connected + empty items
     mounted.emitPush({
       whatsapp_recentes: {
         data: { status: 'connected', items: [] },
@@ -226,7 +232,6 @@ describe('widget Custom HTML fragment & XSS-safe push rendering (Story 2.1)', ()
     assert.equal(mounted.bar.textContent, 'WhatsApp conectado');
     assert.equal(mounted.list.textContent, 'Nenhuma conversa recente.');
 
-    // Connected with unread badge
     mounted.emitPush({
       whatsapp_recentes: {
         data: {
@@ -257,30 +262,15 @@ describe('widget Custom HTML fragment & XSS-safe push rendering (Story 2.1)', ()
     assert.match(mounted.bar.textContent, /WhatsApp conectado/);
     assert.match(mounted.bar.textContent, /2 não lidas/);
 
-    // Reconnecting
-    mounted.emitPush({
-      whatsapp_recentes: {
-        data: { status: 'reconnecting', items: [] },
-      },
-    });
+    mounted.emitPush({ whatsapp_recentes: { data: { status: 'reconnecting', items: [] } } });
     assert.equal(mounted.bar.className, 'pb-wpp-bar reconnecting');
     assert.equal(mounted.bar.textContent, 'Reconectando ao WhatsApp...');
 
-    // QR Required
-    mounted.emitPush({
-      whatsapp_recentes: {
-        data: { status: 'qr_required', items: [] },
-      },
-    });
+    mounted.emitPush({ whatsapp_recentes: { data: { status: 'qr_required', items: [] } } });
     assert.equal(mounted.bar.className, 'pb-wpp-bar qr_required');
     assert.equal(mounted.bar.textContent, 'Pareie no terminal (QR Code)');
 
-    // Logged Out
-    mounted.emitPush({
-      whatsapp_recentes: {
-        data: { status: 'logged_out', items: [] },
-      },
-    });
+    mounted.emitPush({ whatsapp_recentes: { data: { status: 'logged_out', items: [] } } });
     assert.equal(mounted.bar.className, 'pb-wpp-bar logged_out');
     assert.equal(mounted.bar.textContent, 'Sessão desconectada. Reautentique no PC.');
   });
@@ -312,7 +302,6 @@ describe('widget Custom HTML fragment & XSS-safe push rendering (Story 2.1)', ()
     assert.equal(cards.length, 1);
     assert.equal(cards[0].dataset.chatId, '7');
 
-    // Zero <img or <script elements created anywhere in the DOM tree
     const dangerousTags = mounted.list.queryAll(
       (n) => n.tagName === 'img' || n.tagName === 'script',
     );
@@ -323,5 +312,188 @@ describe('widget Custom HTML fragment & XSS-safe push rendering (Story 2.1)', ()
     assert.equal(nameNode.textContent, xssPayload);
     assert.equal(msgNode.textContent, `<script>alert(1)</script> ${xssPayload}`);
     assert.equal(mounted.runCalls.length, 0);
+  });
+});
+
+describe('widget consistency & action dispatch (Story 2.2)', () => {
+  it('E02-REQ-09: enforces zero XSS sinks/wrappers, hyphenated shortcut IDs, and DEFAULT_QUICK_REPLIES parity with src/config.mjs', () => {
+    const html = fs.readFileSync(WIDGET_PATH, 'utf8');
+
+    assert.equal(/\binnerHTML\b/.test(html), false, 'innerHTML is forbidden');
+    assert.equal(/\bouterHTML\b/.test(html), false, 'outerHTML is forbidden');
+    assert.equal(/\binsertAdjacentHTML\b/.test(html), false, 'insertAdjacentHTML is forbidden');
+    assert.equal(/\bdocument\.write\b/.test(html), false, 'document.write is forbidden');
+    assert.equal(/<[a-z][^>]*\bon[a-z]+\s*=/i.test(html), false, 'inline on* attributes are forbidden');
+    assert.equal(/<!doctype/i.test(html), false, '<!DOCTYPE> wrapper is forbidden');
+    assert.equal(/<html[\s>]/i.test(html), false, '<html> wrapper is forbidden');
+    assert.equal(/<head[\s>]/i.test(html), false, '<head> wrapper is forbidden');
+    assert.equal(/<body[\s>]/i.test(html), false, '<body> wrapper is forbidden');
+    assert.equal(/phonebox:data/.test(html), false, 'non-existent phonebox:data event is forbidden');
+    assert.equal(/abrir_wpp|responder_wpp/.test(html), false, 'underscore shortcut IDs are forbidden');
+    assert.equal(/8766/.test(html), false, 'port 8766 reference is forbidden');
+
+    assert.equal(html.includes("'abrir-wpp'"), true);
+    assert.equal(html.includes("'responder-wpp'"), true);
+    assert.equal(html.includes(PUSH_KEY), true);
+    assert.equal(html.includes(String(MAX_CHAT_ID)), true);
+
+    const widgetReplies = extractWidgetDefaultQuickReplies(html);
+    assert.deepEqual(widgetReplies, DEFAULT_QUICK_REPLIES);
+  });
+
+  it('E02-REQ-06 & E02-REQ-07: triggers abrir-wpp (chatId) and responder-wpp (chatId*100+replyId) with 1500ms visual debounce and reorder immunity', () => {
+    const mounted = mountWidgetFragment();
+
+    mounted.emitPush({
+      whatsapp_recentes: {
+        data: {
+          status: 'connected',
+          quickReplies: DEFAULT_QUICK_REPLIES,
+          items: [
+            {
+              chatId: 12,
+              name: 'João Silva',
+              lastMessage: 'Revisa o PR?',
+              unread: true,
+              timestamp: 1_700_000_100_000,
+              isGroup: false,
+              hasPhone: true,
+            },
+            {
+              chatId: 5,
+              name: 'Maria',
+              lastMessage: 'Oi!',
+              unread: false,
+              timestamp: 1_700_000_050_000,
+              isGroup: false,
+              hasPhone: false,
+            },
+          ],
+        },
+      },
+    });
+
+    const cards = mounted.list.queryAll((n) => n.className.startsWith('chat-card'));
+    assert.equal(cards.length, 2);
+
+    const openBtn12 = cards[0].queryAll((n) => n.className === 'chat-open')[0];
+    openBtn12.click();
+    assert.deepEqual(mounted.runCalls, [{ id: 'abrir-wpp', value: 12 }]);
+
+    const replyBtns12 = cards[0].queryAll((n) => n.className === 'btn-reply');
+    assert.equal(replyBtns12.length, 4);
+    const firstReplyBtn = replyBtns12[0];
+
+    firstReplyBtn.click();
+    assert.equal(mounted.runCalls.length, 2);
+    assert.deepEqual(mounted.runCalls[1], {
+      id: 'responder-wpp',
+      value: encodeReply(12, 1),
+    });
+    assert.equal(firstReplyBtn.disabled, true);
+    assert.equal(firstReplyBtn.dataset.sending, '1');
+    assert.equal(firstReplyBtn.textContent, 'Enviando...');
+    assert.equal(mounted.timers.length, 1);
+    assert.equal(mounted.timers[0].delay, 1500);
+
+    // Double-tap while disabled does not send a duplicate command
+    firstReplyBtn.click();
+    assert.equal(mounted.runCalls.length, 2);
+
+    // After 1500ms timer fires, button restores label and enabled state
+    mounted.timers[0].fn();
+    assert.equal(firstReplyBtn.disabled, false);
+    assert.equal(firstReplyBtn.dataset.sending, undefined);
+    assert.equal(firstReplyBtn.textContent, 'Já respondo');
+
+    // Reorder immunity: new message shifts João to index 1, clicking João's reply still encodes chatId=12
+    firstReplyBtn.click();
+    const activeTimerBeforePush = mounted.timers[1];
+    mounted.emitPush({
+      whatsapp_recentes: {
+        data: {
+          status: 'connected',
+          quickReplies: DEFAULT_QUICK_REPLIES,
+          items: [
+            {
+              chatId: 19,
+              name: 'Novo Topo',
+              lastMessage: 'Cheguei no topo',
+              unread: true,
+              timestamp: 1_700_000_200_000,
+              isGroup: false,
+              hasPhone: true,
+            },
+            {
+              chatId: 12,
+              name: 'João Silva',
+              lastMessage: 'Revisa o PR?',
+              unread: true,
+              timestamp: 1_700_000_100_000,
+              isGroup: false,
+              hasPhone: true,
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(activeTimerBeforePush.cleared, true);
+    const reorderedCards = mounted.list.queryAll((n) => n.className.startsWith('chat-card'));
+    const joaoShiftedReplyBtn = reorderedCards[1].queryAll((n) => n.className === 'btn-reply')[1];
+    joaoShiftedReplyBtn.click();
+    assert.deepEqual(mounted.runCalls.at(-1), {
+      id: 'responder-wpp',
+      value: encodeReply(12, 2),
+    });
+  });
+
+  it('E02-REQ-08: disables all quick-reply buttons when disconnected while keeping abrir-wpp enabled only when hasPhone is true', () => {
+    const mounted = mountWidgetFragment();
+
+    mounted.emitPush({
+      whatsapp_recentes: {
+        data: {
+          status: 'reconnecting',
+          quickReplies: DEFAULT_QUICK_REPLIES,
+          items: [
+            {
+              chatId: 12,
+              name: 'João (com E.164)',
+              lastMessage: 'Alô',
+              unread: true,
+              timestamp: 1_700_000_100_000,
+              isGroup: false,
+              hasPhone: true,
+            },
+            {
+              chatId: 13,
+              name: 'Contato LID sem phone',
+              lastMessage: 'Oi',
+              unread: true,
+              timestamp: 1_700_000_090_000,
+              isGroup: false,
+              hasPhone: false,
+            },
+          ],
+        },
+      },
+    });
+
+    const cards = mounted.list.queryAll((n) => n.className.startsWith('chat-card'));
+    const openWithPhone = cards[0].queryAll((n) => n.className === 'chat-open')[0];
+    const openWithoutPhone = cards[1].queryAll((n) => n.className === 'chat-open')[0];
+    const allReplies = mounted.list.queryAll((n) => n.className === 'btn-reply');
+
+    assert.equal(openWithPhone.disabled, false);
+    assert.equal(openWithoutPhone.disabled, true);
+    assert.equal(allReplies.length, 8);
+    assert.equal(allReplies.every((btn) => btn.disabled === true), true);
+
+    allReplies[0].click();
+    openWithoutPhone.click();
+    assert.equal(mounted.runCalls.length, 0);
+
+    openWithPhone.click();
+    assert.deepEqual(mounted.runCalls, [{ id: 'abrir-wpp', value: 12 }]);
   });
 });

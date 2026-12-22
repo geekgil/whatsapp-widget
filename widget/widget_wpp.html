@@ -199,6 +199,10 @@
 <script>
   (function () {
     const MAX_CHAT_ID = 9999999;
+    const REPLY_DEBOUNCE_MS = 1500;
+    const SHORTCUT_OPEN = 'abrir-wpp';
+    const SHORTCUT_REPLY = 'responder-wpp';
+
     const DEFAULT_QUICK_REPLIES = [
       { id: 1, label: 'Já respondo', text: 'já te respondo' },
       { id: 2, label: 'Em reunião', text: 'to em reunião agr, já retorno' },
@@ -218,6 +222,30 @@
 
     const barEl = document.getElementById('pb-wpp-bar');
     const listEl = document.getElementById('pb-wpp-list');
+    const pendingTimers = new Set();
+    let currentStatus = '';
+
+    function clearPendingTimers() {
+      for (const timer of pendingTimers) {
+        clearTimeout(timer);
+      }
+      pendingTimers.clear();
+    }
+
+    function isValidChatId(chatId) {
+      return Number.isInteger(chatId) && chatId >= 1 && chatId <= MAX_CHAT_ID;
+    }
+
+    function isValidReplyId(replyId) {
+      return Number.isInteger(replyId) && replyId >= 1 && replyId <= 99;
+    }
+
+    function runShortcut(id, value) {
+      if (!window.phonebox || typeof window.phonebox.run !== 'function') return false;
+      if (!Number.isInteger(value) || value < 1) return false;
+      window.phonebox.run(id, value);
+      return true;
+    }
 
     function formatTime(ts) {
       if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
@@ -306,20 +334,19 @@
     function renderPayload(data) {
       if (!barEl || !listEl) return;
 
+      clearPendingTimers();
+
       if (!data) {
+        currentStatus = '';
         renderBanner(null, []);
         renderEmpty(WAITING_COPY);
         return;
       }
 
+      currentStatus = typeof data.status === 'string' ? data.status : '';
       const rawItems = Array.isArray(data.items) ? data.items : [];
       const items = rawItems.filter(
-        (item) =>
-          item &&
-          typeof item === 'object' &&
-          Number.isInteger(item.chatId) &&
-          item.chatId >= 1 &&
-          item.chatId <= MAX_CHAT_ID,
+        (item) => item && typeof item === 'object' && isValidChatId(item.chatId),
       );
 
       renderBanner(data, items);
@@ -330,23 +357,31 @@
       }
 
       const quickReplies = normalizeQuickReplies(data.quickReplies);
-      const isConnected = data.status === 'connected';
+      const isConnected = currentStatus === 'connected';
 
       listEl.textContent = '';
 
       for (const chat of items) {
+        const targetChatId = chat.chatId;
         const displayName =
           typeof chat.name === 'string' && chat.name.trim().length > 0 ? chat.name : 'Contato';
         const previewText = typeof chat.lastMessage === 'string' ? chat.lastMessage : '';
+        const canOpen = isConnected || chat.hasPhone === true;
 
         const card = document.createElement('div');
         card.className = chat.unread === true ? 'chat-card unread' : 'chat-card';
-        card.dataset.chatId = String(chat.chatId);
+        card.dataset.chatId = String(targetChatId);
 
         const openBtn = document.createElement('button');
         openBtn.type = 'button';
         openBtn.className = 'chat-open';
+        openBtn.disabled = !canOpen;
         openBtn.setAttribute('aria-label', 'Abrir conversa com ' + displayName);
+        openBtn.addEventListener('click', function () {
+          if (!isValidChatId(targetChatId)) return;
+          if (currentStatus !== 'connected' && chat.hasPhone !== true) return;
+          runShortcut(SHORTCUT_OPEN, targetChatId);
+        });
 
         const header = document.createElement('div');
         header.className = 'header';
@@ -374,12 +409,33 @@
         repliesEl.className = 'replies';
 
         for (const reply of quickReplies) {
+          const targetReplyId = reply.id;
+          const originalLabel = reply.label;
           const replyBtn = document.createElement('button');
           replyBtn.type = 'button';
           replyBtn.className = 'btn-reply';
-          replyBtn.textContent = reply.label;
+          replyBtn.textContent = originalLabel;
           replyBtn.disabled = !isConnected;
-          replyBtn.setAttribute('aria-label', 'Responder "' + reply.label + '" para ' + displayName);
+          replyBtn.setAttribute('aria-label', 'Responder "' + originalLabel + '" para ' + displayName);
+          replyBtn.addEventListener('click', function () {
+            if (currentStatus !== 'connected' || replyBtn.disabled) return;
+            if (!isValidChatId(targetChatId) || !isValidReplyId(targetReplyId)) return;
+
+            const encoded = targetChatId * 100 + targetReplyId;
+            if (!runShortcut(SHORTCUT_REPLY, encoded)) return;
+
+            replyBtn.dataset.sending = '1';
+            replyBtn.textContent = 'Enviando...';
+            replyBtn.disabled = true;
+
+            const timer = setTimeout(function () {
+              pendingTimers.delete(timer);
+              delete replyBtn.dataset.sending;
+              replyBtn.textContent = originalLabel;
+              replyBtn.disabled = currentStatus !== 'connected';
+            }, REPLY_DEBOUNCE_MS);
+            pendingTimers.add(timer);
+          });
           repliesEl.appendChild(replyBtn);
         }
 
