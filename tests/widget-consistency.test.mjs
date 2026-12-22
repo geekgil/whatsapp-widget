@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { encodeReply } from '../src/codec.mjs';
 import { DEFAULT_QUICK_REPLIES, MAX_CHAT_ID, PUSH_KEY } from '../src/config.mjs';
+import { AI_SUGGEST_CHOICE_IDS, AI_SUGGEST_TRIGGER_ID } from '../src/llm-suggest.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WIDGET_PATH = path.resolve(__dirname, '../widget/widget_wpp.html');
@@ -202,6 +203,17 @@ function extractWidgetDefaultQuickReplies(html) {
   return JSON.parse(JSON.stringify(vm.runInNewContext(`(${match[1]})`)));
 }
 
+function extractWidgetAiConstants(html) {
+  const triggerMatch = html.match(/const\s+AI_SUGGEST_TRIGGER_ID\s*=\s*(\d+);/);
+  const choicesMatch = html.match(/const\s+AI_SUGGEST_CHOICE_IDS\s*=\s*(\[[^\]]+\]);/);
+  assert.ok(triggerMatch, 'AI_SUGGEST_TRIGGER_ID must exist in widget_wpp.html');
+  assert.ok(choicesMatch, 'AI_SUGGEST_CHOICE_IDS must exist in widget_wpp.html');
+  return {
+    triggerId: Number(triggerMatch[1]),
+    choiceIds: JSON.parse(JSON.stringify(vm.runInNewContext(`(${choicesMatch[1]})`))),
+  };
+}
+
 describe('widget Custom HTML fragment & XSS-safe push rendering (Story 2.1)', () => {
   it('E02-REQ-01: omits document wrappers and declares overflow-y: auto and touch-action: pan-y on .pb-wpp-list', () => {
     const html = fs.readFileSync(WIDGET_PATH, 'utf8');
@@ -339,6 +351,10 @@ describe('widget consistency & action dispatch (Story 2.2)', () => {
 
     const widgetReplies = extractWidgetDefaultQuickReplies(html);
     assert.deepEqual(widgetReplies, DEFAULT_QUICK_REPLIES);
+
+    const widgetAi = extractWidgetAiConstants(html);
+    assert.equal(widgetAi.triggerId, AI_SUGGEST_TRIGGER_ID);
+    assert.deepEqual(widgetAi.choiceIds, AI_SUGGEST_CHOICE_IDS);
   });
 
   it('E02-REQ-06 & E02-REQ-07: triggers abrir-wpp (chatId) and responder-wpp (chatId*100+replyId) with 1500ms visual debounce and reorder immunity', () => {
@@ -495,5 +511,125 @@ describe('widget consistency & action dispatch (Story 2.2)', () => {
 
     openWithPhone.click();
     assert.deepEqual(mounted.runCalls, [{ id: 'abrir-wpp', value: 12 }]);
+  });
+});
+
+describe('widget opt-in AI suggestions UI & XSS safety (Story 4.2)', () => {
+  it('E04-REQ-06: hides ✨ Sugerir and aiSuggestions completely when aiEnabled is false or absent', () => {
+    const mounted = mountWidgetFragment();
+
+    mounted.emitPush({
+      whatsapp_recentes: {
+        data: {
+          status: 'connected',
+          aiEnabled: false,
+          items: [
+            {
+              chatId: 4,
+              name: 'Carlos',
+              lastMessage: 'Tudo certo?',
+              unread: true,
+              timestamp: 1_700_000_100_000,
+              isGroup: false,
+              hasPhone: true,
+              aiSuggestions: ['Não deve aparecer'],
+            },
+          ],
+        },
+      },
+    });
+
+    const suggestBtns = mounted.list.queryAll((n) => n.className.includes('btn-suggest'));
+    const aiBoxes = mounted.list.queryAll((n) => n.className === 'ai-suggestions');
+    assert.equal(suggestBtns.length, 0);
+    assert.equal(aiBoxes.length, 0);
+  });
+
+  it('E04-REQ-06 & INV-4: shows ✨ Sugerir (90 -> Gerando...) when aiEnabled=true and renders 3 XSS-safe AI choices (91..93) via textContent', () => {
+    const mounted = mountWidgetFragment();
+    const xssSuggestion = '<img src=x onerror=alert(1)> Combinado!';
+
+    mounted.emitPush({
+      whatsapp_recentes: {
+        data: {
+          status: 'connected',
+          aiEnabled: true,
+          items: [
+            {
+              chatId: 12,
+              name: 'João',
+              lastMessage: 'Fechamos às 16h?',
+              unread: true,
+              timestamp: 1_700_000_100_000,
+              isGroup: false,
+              hasPhone: true,
+            },
+          ],
+        },
+      },
+    });
+
+    const suggestBtns = mounted.list.queryAll((n) => n.className.includes('btn-suggest'));
+    assert.equal(suggestBtns.length, 1);
+    assert.equal(suggestBtns[0].textContent, '✨ Sugerir');
+
+    // Tap ✨ Sugerir -> encodes 12 * 100 + 90 = 1290 and locks with "Gerando..."
+    suggestBtns[0].click();
+    assert.deepEqual(mounted.runCalls, [
+      { id: 'responder-wpp', value: encodeReply(12, AI_SUGGEST_TRIGGER_ID) },
+    ]);
+    assert.equal(suggestBtns[0].disabled, true);
+    assert.equal(suggestBtns[0].dataset.generating, '1');
+    assert.equal(suggestBtns[0].textContent, 'Gerando...');
+
+    // Bridge pushes generated aiSuggestions (including malicious HTML string from LLM)
+    mounted.emitPush({
+      whatsapp_recentes: {
+        data: {
+          status: 'connected',
+          aiEnabled: true,
+          items: [
+            {
+              chatId: 12,
+              name: 'João',
+              lastMessage: 'Fechamos às 16h?',
+              unread: true,
+              timestamp: 1_700_000_100_000,
+              isGroup: false,
+              hasPhone: true,
+              aiSuggestions: [xssSuggestion, 'Pode ser às 16h30?', 'Fechado, até já!'],
+            },
+          ],
+        },
+      },
+    });
+
+    // Zero <img> or <script> tags parsed from LLM output
+    const dangerousNodes = mounted.list.queryAll(
+      (n) => n.tagName === 'img' || n.tagName === 'script',
+    );
+    assert.equal(dangerousNodes.length, 0);
+
+    const choiceBtns = mounted.list.queryAll((n) => n.className.includes('btn-ai-choice'));
+    assert.equal(choiceBtns.length, 3);
+    assert.equal(choiceBtns[0].textContent, xssSuggestion);
+    assert.equal(choiceBtns[1].textContent, 'Pode ser às 16h30?');
+    assert.equal(choiceBtns[2].textContent, 'Fechado, até já!');
+
+    // Tap first AI choice -> encodes 12 * 100 + 91 = 1291 and shows "Enviando..."
+    choiceBtns[0].click();
+    assert.deepEqual(mounted.runCalls.at(-1), {
+      id: 'responder-wpp',
+      value: encodeReply(12, 91),
+    });
+    assert.equal(choiceBtns[0].disabled, true);
+    assert.equal(choiceBtns[0].textContent, 'Enviando...');
+
+    // Tap third AI choice -> encodes 12 * 100 + 93 = 1293
+    choiceBtns[2].click();
+    assert.deepEqual(mounted.runCalls.at(-1), {
+      id: 'responder-wpp',
+      value: encodeReply(12, 93),
+    });
   });
 });

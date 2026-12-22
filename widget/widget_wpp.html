@@ -189,6 +189,39 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
+
+  .btn-suggest {
+    background: rgba(56, 189, 248, 0.12);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.32);
+  }
+
+  .btn-suggest:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.22);
+  }
+
+  .ai-suggestions {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.1);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .btn-ai-choice {
+    width: 100%;
+    text-align: left;
+    background: rgba(56, 189, 248, 0.1);
+    color: #e0f2fe;
+    border-color: rgba(56, 189, 248, 0.28);
+    white-space: normal;
+    word-break: break-word;
+  }
+
+  .btn-ai-choice:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.2);
+  }
 </style>
 
 <div class="pb-wpp-root">
@@ -200,8 +233,11 @@
   (function () {
     const MAX_CHAT_ID = 9999999;
     const REPLY_DEBOUNCE_MS = 1500;
+    const SUGGEST_DEBOUNCE_MS = 8500;
     const SHORTCUT_OPEN = 'abrir-wpp';
     const SHORTCUT_REPLY = 'responder-wpp';
+    const AI_SUGGEST_TRIGGER_ID = 90;
+    const AI_SUGGEST_CHOICE_IDS = [91, 92, 93];
 
     const DEFAULT_QUICK_REPLIES = [
       { id: 1, label: 'Já respondo', text: 'já te respondo' },
@@ -358,6 +394,7 @@
 
       const quickReplies = normalizeQuickReplies(data.quickReplies);
       const isConnected = currentStatus === 'connected';
+      const aiEnabled = data.aiEnabled === true;
 
       listEl.textContent = '';
 
@@ -439,7 +476,94 @@
           repliesEl.appendChild(replyBtn);
         }
 
+        if (aiEnabled) {
+          const suggestLabel = '✨ Sugerir';
+          const suggestBtn = document.createElement('button');
+          suggestBtn.type = 'button';
+          suggestBtn.className = 'btn-reply btn-suggest';
+          suggestBtn.textContent = suggestLabel;
+          suggestBtn.disabled = !isConnected;
+          suggestBtn.setAttribute('aria-label', 'Sugerir respostas para ' + displayName);
+          suggestBtn.addEventListener('click', function () {
+            if (currentStatus !== 'connected' || suggestBtn.disabled) return;
+            if (!isValidChatId(targetChatId)) return;
+
+            const encoded = targetChatId * 100 + AI_SUGGEST_TRIGGER_ID;
+            if (!runShortcut(SHORTCUT_REPLY, encoded)) return;
+
+            suggestBtn.dataset.generating = '1';
+            suggestBtn.textContent = 'Gerando...';
+            suggestBtn.disabled = true;
+
+            const timer = setTimeout(function () {
+              pendingTimers.delete(timer);
+              delete suggestBtn.dataset.generating;
+              suggestBtn.textContent = suggestLabel;
+              suggestBtn.disabled = currentStatus !== 'connected';
+            }, SUGGEST_DEBOUNCE_MS);
+            pendingTimers.add(timer);
+          });
+          repliesEl.appendChild(suggestBtn);
+        }
+
         card.appendChild(repliesEl);
+
+        if (aiEnabled && Array.isArray(chat.aiSuggestions)) {
+          const choiceEntries = [];
+          const limit = Math.min(chat.aiSuggestions.length, AI_SUGGEST_CHOICE_IDS.length);
+          for (let idx = 0; idx < limit; idx += 1) {
+            const rawOption = chat.aiSuggestions[idx];
+            if (typeof rawOption !== 'string') continue;
+            const trimmedOption = rawOption.trim();
+            if (!trimmedOption) continue;
+            choiceEntries.push({
+              replyId: AI_SUGGEST_CHOICE_IDS[idx],
+              text: trimmedOption,
+            });
+          }
+
+          if (choiceEntries.length > 0) {
+            const aiBox = document.createElement('div');
+            aiBox.className = 'ai-suggestions';
+
+            for (const entry of choiceEntries) {
+              const optionText = entry.text;
+              const choiceReplyId = entry.replyId;
+              const choiceBtn = document.createElement('button');
+              choiceBtn.type = 'button';
+              choiceBtn.className = 'btn-reply btn-ai-choice';
+              choiceBtn.textContent = optionText;
+              choiceBtn.disabled = !isConnected;
+              choiceBtn.setAttribute(
+                'aria-label',
+                'Responder "' + optionText + '" para ' + displayName,
+              );
+              choiceBtn.addEventListener('click', function () {
+                if (currentStatus !== 'connected' || choiceBtn.disabled) return;
+                if (!isValidChatId(targetChatId) || !isValidReplyId(choiceReplyId)) return;
+
+                const encoded = targetChatId * 100 + choiceReplyId;
+                if (!runShortcut(SHORTCUT_REPLY, encoded)) return;
+
+                choiceBtn.dataset.sending = '1';
+                choiceBtn.textContent = 'Enviando...';
+                choiceBtn.disabled = true;
+
+                const timer = setTimeout(function () {
+                  pendingTimers.delete(timer);
+                  delete choiceBtn.dataset.sending;
+                  choiceBtn.textContent = optionText;
+                  choiceBtn.disabled = currentStatus !== 'connected';
+                }, REPLY_DEBOUNCE_MS);
+                pendingTimers.add(timer);
+              });
+              aiBox.appendChild(choiceBtn);
+            }
+
+            card.appendChild(aiBox);
+          }
+        }
+
         listEl.appendChild(card);
       }
     }
