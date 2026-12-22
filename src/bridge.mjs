@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -9,8 +11,13 @@ import {
   getPaths,
   loadQuickReplies,
 } from './config.mjs';
-import { isValidE164Phone } from './codec.mjs';
 import {
+  isValidChatId,
+  isValidE164Phone,
+  isValidReplyId,
+} from './codec.mjs';
+import {
+  findChatById,
   findChatByJid,
   loadState,
   saveState,
@@ -18,6 +25,7 @@ import {
 } from './state.mjs';
 
 export const MAX_PUSH_BYTES = 64 * 1024;
+export const MAX_IPC_BODY_BYTES = 1024;
 export const BASE_BACKOFF_MS = 2_000;
 export const MAX_BACKOFF_MS = 60_000;
 export const DEFAULT_PUSH_TIMEOUT_MS = 5_000;
@@ -200,6 +208,102 @@ function ensurePrivateDir(dirPath) {
   fs.chmodSync(dirPath, 0o700);
 }
 
+function probeLiveUnixSocket(socketPath, timeoutMs = 300) {
+  return new Promise((resolve) => {
+    const client = net.createConnection({ path: socketPath });
+    let settled = false;
+    const done = (alive) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      client.removeAllListeners();
+      client.destroy();
+      resolve(alive);
+    };
+    const timer = setTimeout(() => done(true), timeoutMs);
+    timer.unref?.();
+    client.once('connect', () => done(true));
+    client.once('error', () => done(false));
+  });
+}
+
+async function prepareSocketPath(socketPath) {
+  let stat;
+  try {
+    stat = fs.lstatSync(socketPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
+
+  if (stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error(`Refusing to overwrite directory or symlink at socket path: ${socketPath}`);
+  }
+
+  if (stat.isSocket()) {
+    const alive = await probeLiveUnixSocket(socketPath);
+    if (alive) {
+      const err = new Error(`Bridge IPC socket already in use: ${socketPath}`);
+      err.code = 'EADDRINUSE';
+      throw err;
+    }
+  }
+
+  fs.unlinkSync(socketPath);
+}
+
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    'content-type': 'application/json',
+    'content-length': Buffer.byteLength(body, 'utf8'),
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = MAX_IPC_BODY_BYTES) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        settled = true;
+        resolve({ error: 'TOO_LARGE' });
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString('utf8');
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          resolve({ error: 'BAD_JSON' });
+          return;
+        }
+        resolve({ value: parsed });
+      } catch {
+        resolve({ error: 'BAD_JSON' });
+      }
+    });
+
+    req.on('error', () => {
+      if (settled) return;
+      settled = true;
+      resolve({ error: 'BAD_JSON' });
+    });
+  });
+}
+
 function hardenCredsFile(authDir) {
   try {
     fs.chmodSync(path.join(authDir, 'creds.json'), 0o600);
@@ -290,6 +394,10 @@ export function createBridge(options = {}) {
   let reconnectTimer = null;
   let stopped = false;
   let sock = null;
+  let ipcServer = null;
+  let ipcListeningPromise = null;
+  let ownsSocketFile = false;
+  const enableIpc = options.enableIpc ?? true;
 
   function clearReconnectTimer() {
     if (reconnectTimer !== null) {
@@ -492,6 +600,175 @@ export function createBridge(options = {}) {
     return changed;
   }
 
+  async function handleReplyCommand(payload) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      logger.warn({ event: 'reply_rejected', code: 'BAD_REQUEST' });
+      return { httpStatus: 400, body: { ok: false, code: 'BAD_REQUEST' } };
+    }
+
+    const { chatId, replyId } = payload;
+    if (!isValidChatId(chatId)) {
+      logger.warn({ event: 'reply_rejected', code: 'BAD_REQUEST' });
+      return { httpStatus: 400, body: { ok: false, code: 'BAD_REQUEST' } };
+    }
+
+    if (!isValidReplyId(replyId)) {
+      logger.warn({ event: 'reply_rejected', chatId, code: 'BAD_REPLY' });
+      return { httpStatus: 400, body: { ok: false, code: 'BAD_REPLY' } };
+    }
+
+    const quickReplies = loadQuickReplies(env);
+    const reply = quickReplies.find((item) => item.id === replyId);
+    if (!reply) {
+      logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'BAD_REPLY' });
+      return { httpStatus: 400, body: { ok: false, code: 'BAD_REPLY' } };
+    }
+
+    if (status !== 'connected' || !sock || typeof sock.sendMessage !== 'function') {
+      logger.warn({ event: 'reply_rejected', chatId, replyId, status, code: 'DISCONNECTED' });
+      return { httpStatus: 503, body: { ok: false, code: 'DISCONNECTED' } };
+    }
+
+    const chat = findChatById(state, chatId);
+    if (!chat) {
+      logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'NO_CHAT' });
+      return { httpStatus: 404, body: { ok: false, code: 'NO_CHAT' } };
+    }
+
+    try {
+      await sock.sendMessage(chat.jid, { text: reply.text });
+    } catch (err) {
+      logger.error({
+        event: 'reply_send_failed',
+        chatId,
+        replyId,
+        status,
+        errorCode: err?.code || err?.name || 'SEND_ERROR',
+      });
+      return { httpStatus: 503, body: { ok: false, code: 'DISCONNECTED' } };
+    }
+
+    if (findChatById(state, chat.chatId)) {
+      upsertChat(state, {
+        jid: chat.jid,
+        phone: chat.phone,
+        name: chat.name,
+        isGroup: chat.isGroup,
+        lastMessage: `Você: ${reply.text}`,
+        unread: false,
+        updatedAt: now(),
+      });
+      saveState(state, env);
+      await pushState();
+    }
+
+    logger.info({ event: 'reply_sent', chatId, replyId });
+    return { httpStatus: 200, body: { ok: true } };
+  }
+
+  async function handleIpcRequest(req, res) {
+    const pathname = (req.url || '').split('?')[0];
+    if (req.method !== 'POST' || pathname !== '/reply') {
+      sendJson(res, 404, { ok: false, code: 'BAD_REQUEST' });
+      return;
+    }
+
+    const contentLengthHeader = req.headers['content-length'];
+    if (contentLengthHeader !== undefined) {
+      const contentLength = Number(contentLengthHeader);
+      if (!Number.isFinite(contentLength) || contentLength > MAX_IPC_BODY_BYTES) {
+        res.once('finish', () => req.destroy());
+        sendJson(res, 413, { ok: false, code: 'BAD_REQUEST' }, { connection: 'close' });
+        return;
+      }
+    }
+
+    const parsed = await readJsonBody(req, MAX_IPC_BODY_BYTES);
+    if (parsed.error === 'TOO_LARGE') {
+      res.once('finish', () => req.destroy());
+      sendJson(res, 413, { ok: false, code: 'BAD_REQUEST' }, { connection: 'close' });
+      return;
+    }
+    if (parsed.error) {
+      logger.warn({ event: 'reply_rejected', code: 'BAD_REQUEST' });
+      sendJson(res, 400, { ok: false, code: 'BAD_REQUEST' });
+      return;
+    }
+
+    const outcome = await handleReplyCommand(parsed.value);
+    sendJson(res, outcome.httpStatus, outcome.body);
+  }
+
+  async function startIpcServer() {
+    if (stopped) return null;
+    if (ipcServer?.listening) return ipcServer;
+    if (ipcListeningPromise) return ipcListeningPromise;
+
+    ipcListeningPromise = (async () => {
+      ensurePrivateDir(paths.stateDir);
+      ensurePrivateDir(paths.runtimeDir);
+      await prepareSocketPath(paths.socketPath);
+
+      const server = http.createServer((req, res) => {
+        handleIpcRequest(req, res).catch((err) => {
+          logger.error({
+            event: 'ipc_request_error',
+            status,
+            errorCode: err?.code || err?.name || 'IPC_ERROR',
+          });
+          if (!res.headersSent) {
+            sendJson(res, 500, { ok: false, code: 'BAD_REQUEST' });
+          } else {
+            res.end();
+          }
+        });
+      });
+
+      await new Promise((resolve, reject) => {
+        const onError = (err) => {
+          server.removeListener('listening', onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.removeListener('error', onError);
+          try {
+            fs.chmodSync(paths.socketPath, 0o600);
+            ownsSocketFile = true;
+            resolve();
+          } catch (chmodErr) {
+            server.close(() => reject(chmodErr));
+          }
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(paths.socketPath);
+      });
+
+      if (stopped) {
+        server.close();
+        if (ownsSocketFile) {
+          try {
+            fs.unlinkSync(paths.socketPath);
+          } catch {
+            // Ignore cleanup errors
+          }
+          ownsSocketFile = false;
+        }
+        return null;
+      }
+
+      ipcServer = server;
+      logger.info({ event: 'ipc_listening', status });
+      return server;
+    })();
+
+    try {
+      return await ipcListeningPromise;
+    } finally {
+      ipcListeningPromise = null;
+    }
+  }
+
   async function connect() {
     if (stopped) return null;
     if (typeof makeWASocket !== 'function' || typeof useMultiFileAuthState !== 'function') {
@@ -501,6 +778,9 @@ export function createBridge(options = {}) {
     clearReconnectTimer();
     ensurePrivateDir(paths.stateDir);
     ensurePrivateDir(paths.authDir);
+    if (enableIpc) {
+      await startIpcServer();
+    }
 
     const { state: authState, saveCreds } = await useMultiFileAuthState(paths.authDir);
     hardenCredsFile(paths.authDir);
@@ -553,6 +833,22 @@ export function createBridge(options = {}) {
   function stop() {
     stopped = true;
     clearReconnectTimer();
+    if (ipcServer) {
+      try {
+        ipcServer.close();
+      } catch {
+        // Ignore IPC close errors
+      }
+      ipcServer = null;
+    }
+    if (ownsSocketFile) {
+      try {
+        fs.unlinkSync(paths.socketPath);
+      } catch {
+        // Ignore missing socket file on shutdown
+      }
+      ownsSocketFile = false;
+    }
     try {
       if (typeof sock?.end === 'function') {
         sock.end();
@@ -566,13 +862,16 @@ export function createBridge(options = {}) {
 
   return {
     connect,
+    startIpcServer,
     stop,
     pushState,
     handleConnectionUpdate,
     handleMessagesUpsert,
+    handleReplyCommand,
     getState: () => state,
     getStatus: () => status,
     getSocket: () => sock,
+    getIpcServer: () => ipcServer,
     getPaths: () => paths,
   };
 }

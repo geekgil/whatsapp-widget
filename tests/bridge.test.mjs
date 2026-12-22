@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -60,6 +61,7 @@ function createLogSpy() {
 function createMockSocketFactory(overrides = {}) {
   const sockets = [];
   const socketConfigs = [];
+  const sentMessages = [];
 
   function makeWASocket(config) {
     socketConfigs.push(config);
@@ -67,6 +69,12 @@ function createMockSocketFactory(overrides = {}) {
     const sock = {
       ev,
       end: () => {},
+      sendMessage:
+        overrides.sendMessage ??
+        (async (jid, content) => {
+          sentMessages.push({ jid, content });
+          return { key: { remoteJid: jid, fromMe: true }, message: content };
+        }),
       groupMetadata: overrides.groupMetadata ?? (async () => ({ subject: 'Grupo Teste' })),
       signalRepository: {
         lidMapping: {
@@ -78,7 +86,50 @@ function createMockSocketFactory(overrides = {}) {
     return sock;
   }
 
-  return { makeWASocket, sockets, socketConfigs };
+  return { makeWASocket, sockets, socketConfigs, sentMessages };
+}
+
+function sendUnixSocketRequest(
+  socketPath,
+  { method = 'POST', urlPath = '/reply', rawBody, json, headers = {}, chunked = false } = {},
+) {
+  const bodyStr = rawBody !== undefined ? rawBody : json !== undefined ? JSON.stringify(json) : '';
+  const finalHeaders = {
+    'content-type': 'application/json',
+    ...headers,
+  };
+  if (!chunked) {
+    finalHeaders['content-length'] = Buffer.byteLength(bodyStr, 'utf8');
+  }
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        socketPath,
+        path: urlPath,
+        method,
+        headers: finalHeaders,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let body = null;
+          try {
+            body = JSON.parse(text);
+          } catch {
+            body = null;
+          }
+          resolve({ statusCode: res.statusCode, body, rawBody: text });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (bodyStr.length > 0) {
+      req.write(bodyStr);
+    }
+    req.end();
+  });
 }
 
 function createMockAuthState() {
@@ -659,5 +710,228 @@ describe('bridge lifecycle and PhoneBox push', () => {
     assert.equal(bridge.getStatus(), 'connected');
     assert.equal(scheduled.length, 0);
     bridge.stop();
+  });
+});
+
+describe('IPC Unix socket /reply (E01-REQ-12, E01-REQ-13, INV-2)', () => {
+  it('E01-REQ-12 & INV-2: enforces 0700/0600 Unix socket with zero TCP ports and delivers reply to exact chatId under concurrent message race', async () => {
+    const { env } = createTempEnv();
+    const { logger, entries } = createLogSpy();
+    const { makeWASocket, sentMessages } = createMockSocketFactory();
+    const mockPhoneBox = await startMockPhoneBoxServer();
+    const paths = getPaths(env);
+
+    // Pre-seed an orphan dead Unix socket to verify safe cleanup on startup
+    fs.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o755 });
+    const deadServer = net.createServer();
+    await new Promise((resolve) => deadServer.listen(paths.socketPath, resolve));
+    // Simulate orphan socket left behind on disk after SIGKILL by hardlinking before close
+    const orphanCopy = `${paths.socketPath}.orphan`;
+    fs.linkSync(paths.socketPath, orphanCopy);
+    await new Promise((resolve) => deadServer.close(resolve));
+    fs.renameSync(orphanCopy, paths.socketPath);
+    assert.equal(fs.lstatSync(paths.socketPath).isSocket(), true);
+
+    const bridge = createBridge({
+      env,
+      logger,
+      makeWASocket,
+      useMultiFileAuthState: createMockAuthState(),
+      phoneboxBaseUrl: mockPhoneBox.baseUrl,
+    });
+
+    await bridge.connect();
+    await bridge.handleConnectionUpdate({ connection: 'open' });
+
+    // INV-2: runtimeDir is 0700, bridge.sock is 0600 Unix socket, address() is socketPath string (never TCP { port })
+    assert.equal(fs.statSync(paths.runtimeDir).mode & 0o777, 0o700);
+    const sockStat = fs.lstatSync(paths.socketPath);
+    assert.equal(sockStat.isSocket(), true);
+    assert.equal(sockStat.mode & 0o777, 0o600);
+    assert.equal(bridge.getIpcServer().address(), paths.socketPath);
+
+    // 1. João arrives first -> chatId = 1
+    await bridge.handleMessagesUpsert({
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '5511911111111@s.whatsapp.net', fromMe: false },
+          pushName: 'João',
+          message: { conversation: 'Consegue falar agora?' },
+          messageTimestamp: 1_700_010_000,
+        },
+      ],
+    });
+
+    // 2. Concurrent race: Maria arrives right before user tap reaches /reply -> Maria becomes index 0 (chatId = 2)
+    await bridge.handleMessagesUpsert({
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '5511922222222@s.whatsapp.net', fromMe: false },
+          pushName: 'Maria',
+          message: { conversation: 'Oi, chegou minha msg no topo!' },
+          messageTimestamp: 1_700_010_005,
+        },
+      ],
+    });
+
+    assert.equal(loadState(env).chats[0].name, 'Maria');
+    assert.equal(loadState(env).chats[0].chatId, 2);
+
+    // 3. User tap for João (chatId = 1, replyId = 1 -> "já te respondo")
+    const res = await sendUnixSocketRequest(paths.socketPath, {
+      json: { chatId: 1, replyId: 1 },
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { ok: true });
+    assert.equal(sentMessages.length, 1);
+    assert.equal(sentMessages[0].jid, '5511911111111@s.whatsapp.net');
+    assert.deepEqual(sentMessages[0].content, { text: DEFAULT_QUICK_REPLIES[0].text });
+
+    // State and latest PhoneBox push reflect unread=false and "Você: ..." on João while Maria stays unread=true
+    const afterState = loadState(env);
+    const joao = afterState.chats.find((c) => c.chatId === 1);
+    const maria = afterState.chats.find((c) => c.chatId === 2);
+    assert.equal(joao.unread, false);
+    assert.equal(joao.lastMessage, `Você: ${DEFAULT_QUICK_REPLIES[0].text}`);
+    assert.equal(maria.unread, true);
+
+    const lastPush = mockPhoneBox.received.at(-1).body;
+    const pushedJoao = lastPush.items.find((i) => i.chatId === 1);
+    assert.equal(pushedJoao.unread, false);
+    assert.equal(pushedJoao.lastMessage, `Você: ${DEFAULT_QUICK_REPLIES[0].text}`);
+
+    // Zero PII in logs
+    const serializedLogs = JSON.stringify(entries);
+    assert.equal(serializedLogs.includes('5511911111111'), false);
+    assert.equal(serializedLogs.includes('João'), false);
+    assert.equal(serializedLogs.includes(DEFAULT_QUICK_REPLIES[0].text), false);
+
+    bridge.stop();
+    assert.equal(fs.existsSync(paths.socketPath), false);
+  });
+
+  it('E01-REQ-13: rejects missing chatId (404), invalid replyId/JSON (400), oversized/wrong-route requests (413/404), and disconnected state (503) without sending', async () => {
+    const { env } = createTempEnv();
+    const { logger } = createLogSpy();
+    const { makeWASocket, sentMessages } = createMockSocketFactory();
+    const paths = getPaths(env);
+
+    const bridge = createBridge({
+      env,
+      logger,
+      makeWASocket,
+      useMultiFileAuthState: createMockAuthState(),
+      setTimeoutFn: () => ({}),
+      clearTimeoutFn: () => {},
+      fetchImpl: async () => ({ ok: true, status: 200 }),
+    });
+
+    await bridge.connect();
+    await bridge.handleConnectionUpdate({ connection: 'open' });
+
+    await bridge.handleMessagesUpsert({
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '123456@lid', fromMe: false },
+          pushName: 'Ana',
+          message: { conversation: 'Tudo bem?' },
+          messageTimestamp: 1_700_020_000,
+        },
+      ],
+    });
+
+    // Missing chatId -> 404 NO_CHAT
+    const noChat = await sendUnixSocketRequest(paths.socketPath, {
+      json: { chatId: 999, replyId: 1 },
+    });
+    assert.equal(noChat.statusCode, 404);
+    assert.deepEqual(noChat.body, { ok: false, code: 'NO_CHAT' });
+
+    // Unknown replyId (99) -> 400 BAD_REPLY
+    const badReply = await sendUnixSocketRequest(paths.socketPath, {
+      json: { chatId: 1, replyId: 99 },
+    });
+    assert.equal(badReply.statusCode, 400);
+    assert.deepEqual(badReply.body, { ok: false, code: 'BAD_REPLY' });
+
+    // Out-of-range chatId -> 400 BAD_REQUEST
+    const badChatId = await sendUnixSocketRequest(paths.socketPath, {
+      json: { chatId: -1, replyId: 1 },
+    });
+    assert.equal(badChatId.statusCode, 400);
+    assert.deepEqual(badChatId.body, { ok: false, code: 'BAD_REQUEST' });
+
+    // Malformed JSON -> 400 BAD_REQUEST
+    const badJson = await sendUnixSocketRequest(paths.socketPath, {
+      rawBody: '{invalid-json',
+    });
+    assert.equal(badJson.statusCode, 400);
+    assert.deepEqual(badJson.body, { ok: false, code: 'BAD_REQUEST' });
+
+    // Wrong route or method -> 404
+    const wrongRoute = await sendUnixSocketRequest(paths.socketPath, {
+      method: 'GET',
+      urlPath: '/reply',
+    });
+    assert.equal(wrongRoute.statusCode, 404);
+
+    // Oversized body > 1 KiB (with Content-Length and chunked stream) -> 413
+    const tooLarge = await sendUnixSocketRequest(paths.socketPath, {
+      rawBody: JSON.stringify({ chatId: 1, replyId: 1, pad: 'X'.repeat(1200) }),
+    });
+    assert.equal(tooLarge.statusCode, 413);
+
+    const tooLargeChunked = await sendUnixSocketRequest(paths.socketPath, {
+      rawBody: JSON.stringify({ chatId: 1, replyId: 1, pad: 'Y'.repeat(1200) }),
+      chunked: true,
+    });
+    assert.equal(tooLargeChunked.statusCode, 413);
+
+    // Bridge in reconnecting -> 503 DISCONNECTED
+    await bridge.handleConnectionUpdate({
+      connection: 'close',
+      lastDisconnect: { error: { output: { statusCode: 500 } } },
+    });
+    assert.equal(bridge.getStatus(), 'reconnecting');
+
+    const disconnected = await sendUnixSocketRequest(paths.socketPath, {
+      json: { chatId: 1, replyId: 1 },
+    });
+    assert.equal(disconnected.statusCode, 503);
+    assert.deepEqual(disconnected.body, { ok: false, code: 'DISCONNECTED' });
+
+    // Zero outbound messages sent across all negative cases
+    assert.equal(sentMessages.length, 0);
+
+    bridge.stop();
+  });
+
+  it('refuses to clobber an active live bridge socket (EADDRINUSE)', async () => {
+    const { env } = createTempEnv();
+    const { makeWASocket } = createMockSocketFactory();
+
+    const firstBridge = createBridge({
+      env,
+      makeWASocket,
+      useMultiFileAuthState: createMockAuthState(),
+      fetchImpl: async () => ({ ok: true, status: 200 }),
+    });
+    await firstBridge.connect();
+
+    const secondBridge = createBridge({
+      env,
+      makeWASocket,
+      useMultiFileAuthState: createMockAuthState(),
+      fetchImpl: async () => ({ ok: true, status: 200 }),
+    });
+
+    await assert.rejects(() => secondBridge.connect(), { code: 'EADDRINUSE' });
+
+    secondBridge.stop();
+    firstBridge.stop();
   });
 });
