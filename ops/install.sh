@@ -61,7 +61,8 @@ render_template() {
 
 TMP_UNIT="${UNIT_FILE}.tmp.$$"
 TMP_SHORTCUTS=""
-trap 'rm -f "${TMP_UNIT:-}" "${TMP_SHORTCUTS:-}"' EXIT
+TMP_FFPWA_BOOT=""
+trap 'rm -f "${TMP_UNIT:-}" "${TMP_SHORTCUTS:-}" "${TMP_FFPWA_BOOT:-}"' EXIT
 render_template "${OPS_DIR}/phonebox-wpp.service.tpl" raw > "${TMP_UNIT}"
 chmod 0644 "${TMP_UNIT}"
 mv -f "${TMP_UNIT}" "${UNIT_FILE}"
@@ -71,6 +72,42 @@ TMP_SHORTCUTS="${RENDERED_SHORTCUTS}.tmp.$$"
 render_template "${OPS_DIR}/phonebox-shortcuts.json" json > "${TMP_SHORTCUTS}"
 chmod 0600 "${TMP_SHORTCUTS}"
 mv -f "${TMP_SHORTCUTS}" "${RENDERED_SHORTCUTS}"
+
+FFPWA_INFO="$("${NODE_BIN}" --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  import path from "node:path";
+  const repoDir = process.argv[1];
+  const { resolveFirefoxPwaSite } = await import(pathToFileURL(path.join(repoDir, "src", "config.mjs")).href);
+  const site = resolveFirefoxPwaSite(process.env);
+  if (site) {
+    process.stdout.write(`${site.siteId}\n${site.profileDir}\n${site.scope}\n`);
+  }
+' "${REPO_DIR}")"
+
+FFPWA_SITE_ID=""
+FFPWA_PROFILE_DIR=""
+FFPWA_SCOPE=""
+if [[ -n "${FFPWA_INFO}" ]]; then
+  {
+    IFS= read -r FFPWA_SITE_ID
+    IFS= read -r FFPWA_PROFILE_DIR
+    IFS= read -r FFPWA_SCOPE
+  } <<< "${FFPWA_INFO}"
+
+  if command -v firefoxpwa >/dev/null 2>&1; then
+    firefoxpwa site update "${FFPWA_SITE_ID}" --enabled-url-handlers "${FFPWA_SCOPE}" --no-manifest-updates --no-icon-updates >/dev/null 2>&1 || \
+      echo "[install.sh] AVISO: falha ao atualizar enabled-url-handlers no firefoxpwa." >&2
+  fi
+
+  if [[ -d "${FFPWA_PROFILE_DIR}" ]]; then
+    FFPWA_USER_CHROME_DIR="${FFPWA_PROFILE_DIR}/chrome/user"
+    mkdir -p "${FFPWA_USER_CHROME_DIR}"
+    TMP_FFPWA_BOOT="${FFPWA_USER_CHROME_DIR}/boot.sys.mjs.tmp.$$"
+    cp "${OPS_DIR}/firefoxpwa-boot.sys.mjs" "${TMP_FFPWA_BOOT}"
+    chmod 0644 "${TMP_FFPWA_BOOT}"
+    mv -f "${TMP_FFPWA_BOOT}" "${FFPWA_USER_CHROME_DIR}/boot.sys.mjs"
+  fi
+fi
 
 cat <<EOF
 [install.sh] Instalação concluída com sucesso (nenhum config.json do PhoneBox foi alterado).
@@ -91,3 +128,15 @@ $(cat "${RENDERED_SHORTCUTS}")
      systemctl --user daemon-reload
      systemctl --user enable --now phonebox-wpp.service
 EOF
+
+if [[ -n "${FFPWA_SITE_ID}" ]]; then
+  cat <<EOF
+
+WhatsApp Web PWA (PWAsForFirefox) detectada:
+  - Site ULID: ${FFPWA_SITE_ID}
+  - Hook instalado: ${FFPWA_PROFILE_DIR}/chrome/user/boot.sys.mjs
+  - URL handler registrado: ${FFPWA_SCOPE}
+  - Para links externos no Firefox principal, ative "Auto-launch" em:
+    ícone da extensão PWAsForFirefox -> Configurações -> Iniciar automaticamente aplicativos web em URLs correspondentes.
+EOF
+fi

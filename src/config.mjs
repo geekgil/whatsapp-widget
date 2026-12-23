@@ -16,6 +16,9 @@ export const DISMISS_REPLY_ID = 98;
 export const PUSH_KEY = 'whatsapp_recentes';
 export const PHONEBOX_BASE_URL = 'http://127.0.0.1:8765';
 
+const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const WHATSAPP_WEB_PREFIX = 'https://web.whatsapp.com';
+
 export const DEFAULT_QUICK_REPLIES = Object.freeze([
   Object.freeze({ id: 1, label: 'Já respondo', text: 'já te respondo' }),
   Object.freeze({ id: 2, label: 'Em reunião', text: 'to em reunião agr, já retorno' }),
@@ -42,9 +45,11 @@ export function getPaths(env = process.env) {
   const stateDir = path.join(stateRoot, APP_NAME);
   const authDir = path.join(stateDir, 'auth');
   const stateFile = path.join(stateDir, 'state.json');
+  const styleMemoryFile = path.join(stateDir, 'style-memory.json');
 
   const configDir = path.join(configRoot, APP_NAME);
   const repliesFile = path.join(configDir, 'replies.json');
+  const styleFile = path.join(configDir, 'style.json');
 
   const runtimeDir = runtimeRoot ? path.join(runtimeRoot, APP_NAME) : stateDir;
   const socketPath = path.join(runtimeDir, 'bridge.sock');
@@ -53,8 +58,10 @@ export function getPaths(env = process.env) {
     stateDir,
     authDir,
     stateFile,
+    styleMemoryFile,
     configDir,
     repliesFile,
+    styleFile,
     runtimeDir,
     socketPath,
   };
@@ -103,4 +110,38 @@ export function loadQuickReplies(env = process.env) {
   }
 
   return valid.length > 0 ? valid : cloneDefaultQuickReplies();
+}
+
+export function resolveFirefoxPwaSite(env = process.env) {
+  const home = nonEmptyEnv(env, 'HOME') || os.homedir();
+  const dataRoot = nonEmptyEnv(env, 'XDG_DATA_HOME') || path.join(home, '.local', 'share');
+  const configPath = path.join(dataRoot, 'firefoxpwa', 'config.json');
+
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  } catch {
+    return null;
+  }
+
+  for (const site of Object.values(parsed?.sites ?? {})) {
+    if (!ULID_RE.test(site?.ulid) || !ULID_RE.test(site?.profile)) continue;
+    const candidates = [site?.manifest?.scope, site?.manifest?.start_url, site?.config?.document_url];
+    const matches = candidates.some(
+      (u) => typeof u === 'string' && (u === WHATSAPP_WEB_PREFIX || u.startsWith(`${WHATSAPP_WEB_PREFIX}/`)),
+    );
+    if (!matches) continue;
+
+    return {
+      siteId: site.ulid,
+      profileId: site.profile,
+      profileDir: path.join(dataRoot, 'firefoxpwa', 'profiles', site.profile),
+      scope:
+        typeof site?.manifest?.scope === 'string' && site.manifest.scope.startsWith(WHATSAPP_WEB_PREFIX)
+          ? site.manifest.scope
+          : 'https://web.whatsapp.com/',
+    };
+  }
+
+  return null;
 }

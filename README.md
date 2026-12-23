@@ -30,6 +30,19 @@ Widget **Custom HTML** para o [PhoneBox](https://github.com/ersinkoc/phonebox) n
    - `4.1` [Adaptador agnóstico `src/llm-suggest.mjs` e `replyId 90..93` na bridge](_bmad-output/initiative-whatsapp-widget/tickets/epic-sugestoes-llm/tickets/story-adaptador-agnostico-src-llm-suggest-mjs-e-replyid-90-93-na-b.md)
    - `4.2` [Botão `✨ Sugerir` e 3 opções XSS-safe no widget (`opt-in`)](_bmad-output/initiative-whatsapp-widget/tickets/epic-sugestoes-llm/tickets/story-botao-sugerir-e-3-opcoes-xss-safe-no-widget-opt-in.md)
 
+## Integração com WhatsApp Web PWA (`PWAsForFirefox`)
+
+Quando o WhatsApp Web está instalado via `PWAsForFirefox` (`firefoxpwa`), o dispatcher `bin/wpp-action.mjs` detecta automaticamente o app em `${XDG_DATA_HOME:-~/.local/share}/firefoxpwa/config.json` (com fallback automático para `xdg-open` caso não exista):
+
+- **Contatos 1:1 com E.164**: executa `firefoxpwa site launch <siteId> --url https://web.whatsapp.com/send?phone=<E164>`, navegando na aba única da PWA já aberta e trazendo a janela para frente.
+- **Grupos (`@g.us`) e `@lid` sem telefone**: executa `firefoxpwa site launch <siteId>` sem `--url`, focando a janela existente sem recarregar a página.
+- **Hook de janela única (`ops/firefoxpwa-boot.sys.mjs`)**: o `./ops/install.sh` instala o hook em `<perfil-pwa>/chrome/user/boot.sys.mjs` para ajustar `firefoxpwa.launchType` de `0` (nova janela) para `3` (foco na existente) e garantir foco + navegação na mesma aba em deep-links.
+
+Para **links `https://web.whatsapp.com/` clicados fora do widget** no Firefox principal:
+
+1. O `./ops/install.sh` registra `https://web.whatsapp.com/` em `enabled_url_handlers` do app PWA.
+2. No Firefox principal, faça uma única vez: clique no ícone da extensão **PWAsForFirefox** -> aba de engrenagem **Configurações** -> marque **Iniciar automaticamente aplicativos web em URLs correspondentes** e aceite a permissão solicitada.
+
 ## Licença
 
 Distribuído sob a licença **MIT + NO CLAUDE (`MITNC-1.0` / `LicenseRef-MITNC-1.0`)** — veja [LICENSE](LICENSE).

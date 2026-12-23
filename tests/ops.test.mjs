@@ -133,4 +133,72 @@ describe('ops packaging, PhoneBox shortcuts snippet, and install.sh (Story 3.2)'
     // Existing PhoneBox/config.json is 100% untouched
     assert.equal(fs.readFileSync(phoneboxConfigFile, 'utf8'), sentinelConfig);
   });
+
+  it('installs firefoxpwa boot hook and registers enabled-url-handlers idempotently when WhatsApp PWA exists', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'phonebox-wpp-ops-ffpwa-'));
+    tempDirs.push(root);
+
+    const home = path.join(root, 'home');
+    const stateHome = path.join(root, 'state');
+    const configHome = path.join(root, 'config');
+    const runtimeDir = path.join(root, 'runtime');
+    const fakeBin = path.join(root, 'bin');
+    const ffpwaLog = path.join(root, 'ffpwa.log');
+    const siteId = '01M4XBAMJ8W4V33AD11TEKQGFY';
+    const profileId = '01M4XBAM669F3EV0ZR2PNKEA93';
+    const ffpwaRoot = path.join(home, '.local', 'share', 'firefoxpwa');
+    const profileDir = path.join(ffpwaRoot, 'profiles', profileId);
+
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    fs.mkdirSync(fakeBin, { recursive: true });
+
+    fs.symlinkSync(process.execPath, path.join(fakeBin, 'node'));
+    const ffpwaStub = path.join(fakeBin, 'firefoxpwa');
+    fs.writeFileSync(ffpwaStub, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${ffpwaLog}"\nexit 0\n`, {
+      mode: 0o755,
+    });
+    fs.chmodSync(ffpwaStub, 0o755);
+
+    fs.writeFileSync(
+      path.join(ffpwaRoot, 'config.json'),
+      JSON.stringify({
+        sites: {
+          [siteId]: {
+            ulid: siteId,
+            profile: profileId,
+            config: { document_url: 'https://web.whatsapp.com/' },
+            manifest: { scope: 'https://web.whatsapp.com/', start_url: 'https://web.whatsapp.com/' },
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    const env = {
+      HOME: home,
+      XDG_STATE_HOME: stateHome,
+      XDG_CONFIG_HOME: configHome,
+      XDG_RUNTIME_DIR: runtimeDir,
+      DISPLAY: ':1',
+      WAYLAND_DISPLAY: 'wayland-1',
+      PATH: `${fakeBin}:/usr/bin:/bin`,
+    };
+
+    const run1 = spawnSync('bash', [INSTALL_SH_PATH], { env, encoding: 'utf8' });
+    assert.equal(run1.status, 0, `stderr: ${run1.stderr}`);
+    assert.match(run1.stdout, /PWAsForFirefox/);
+
+    const installedBoot = path.join(profileDir, 'chrome', 'user', 'boot.sys.mjs');
+    const expectedBoot = fs.readFileSync(path.join(REPO_ROOT, 'ops', 'firefoxpwa-boot.sys.mjs'), 'utf8');
+    assert.equal(fs.readFileSync(installedBoot, 'utf8'), expectedBoot);
+
+    const expectedCmd = `site update ${siteId} --enabled-url-handlers https://web.whatsapp.com/ --no-manifest-updates --no-icon-updates`;
+    assert.deepEqual(fs.readFileSync(ffpwaLog, 'utf8').trim().split('\n'), [expectedCmd]);
+
+    const run2 = spawnSync('bash', [INSTALL_SH_PATH], { env, encoding: 'utf8' });
+    assert.equal(run2.status, 0, `stderr: ${run2.stderr}`);
+    assert.equal(fs.readFileSync(installedBoot, 'utf8'), expectedBoot);
+    assert.deepEqual(fs.readFileSync(ffpwaLog, 'utf8').trim().split('\n'), [expectedCmd, expectedCmd]);
+  });
 });

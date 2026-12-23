@@ -6,8 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { EventEmitter } from 'node:events';
 import { getPaths } from '../src/config.mjs';
 import { createEmptyState, saveState, upsertChat } from '../src/state.mjs';
+import { spawnBrowserOpen } from '../bin/wpp-action.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ACTION_BIN = path.resolve(__dirname, '../bin/wpp-action.mjs');
@@ -241,5 +243,107 @@ describe('bin/wpp-action.mjs CLI dispatcher (Story 3.1)', () => {
     const notifyDump = JSON.stringify(notifyServer.notifications);
     assert.equal(notifyDump.includes('5511988887777'), false);
     assert.equal(notifyDump.includes('Texto Super Secreto'), false);
+  });
+
+  it('Option B: dispatches hybrid firefoxpwa args when configured and falls back to xdg-open on ENOENT', async () => {
+    const notifyServer = await startMockNotifyServer();
+    const { env, openLogFile, binDir, root } = createActionSandbox(notifyServer.baseUrl);
+    const ffpwaLogFile = path.join(root, 'ffpwa.log');
+
+    const siteId = '01M4XBAMJ8W4V33AD11TEKQGFY';
+    const profileId = '01M4XBAM669F3EV0ZR2PNKEA93';
+    const ffpwaConfigDir = path.join(env.HOME, '.local', 'share', 'firefoxpwa');
+    fs.mkdirSync(ffpwaConfigDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ffpwaConfigDir, 'config.json'),
+      JSON.stringify({
+        sites: {
+          [siteId]: {
+            ulid: siteId,
+            profile: profileId,
+            config: { document_url: 'https://web.whatsapp.com/' },
+            manifest: { scope: 'https://web.whatsapp.com/', start_url: 'https://web.whatsapp.com/' },
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    const ffpwaStub = path.join(binDir, 'firefoxpwa');
+    fs.writeFileSync(ffpwaStub, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${ffpwaLogFile}"\nexit 0\n`, {
+      mode: 0o755,
+    });
+    fs.chmodSync(ffpwaStub, 0o755);
+
+    const state = createEmptyState();
+    state.nextChatId = 20;
+    upsertChat(state, {
+      jid: '5511999999999@s.whatsapp.net',
+      phone: '5511999999999',
+      name: 'Contato E164',
+      lastMessage: 'Oi',
+      unread: true,
+      updatedAt: 1_700_000_000_000,
+    });
+    upsertChat(state, {
+      jid: '120363000000000000@g.us',
+      phone: null,
+      name: 'Grupo Teste',
+      lastMessage: 'Olá grupo',
+      unread: true,
+      updatedAt: 1_700_000_010_000,
+    });
+    saveState(state, env);
+
+    // 1:1 with E.164 phone -> --url deep-link
+    const resPhone = await runCli(['open', '20'], env);
+    assert.equal(resPhone.status, 0, `stderr: ${resPhone.stderr}`);
+    const ffpwaPhoneLogs = await waitForLoggedUrl(ffpwaLogFile);
+    assert.deepEqual(ffpwaPhoneLogs, [
+      `site launch ${siteId} --url https://web.whatsapp.com/send?phone=5511999999999`,
+    ]);
+    assert.equal(fs.existsSync(openLogFile), false);
+
+    // Group / @lid without phone -> no --url (focus without reload)
+    fs.unlinkSync(ffpwaLogFile);
+    const resGroup = await runCli(['open', '21'], env);
+    assert.equal(resGroup.status, 0, `stderr: ${resGroup.stderr}`);
+    const ffpwaGroupLogs = await waitForLoggedUrl(ffpwaLogFile);
+    assert.deepEqual(ffpwaGroupLogs, [`site launch ${siteId}`]);
+    assert.equal(fs.existsSync(openLogFile), false);
+
+    // ENOENT on firefoxpwa falls back to xdg-open
+    const calls = [];
+    const mockSpawn = (command, args) => {
+      calls.push({ command, args });
+      const child = new EventEmitter();
+      child.unref = () => {};
+      process.nextTick(() => {
+        if (command === 'firefoxpwa') {
+          const err = new Error('not found');
+          err.code = 'ENOENT';
+          child.emit('error', err);
+        } else {
+          child.emit('spawn');
+        }
+      });
+      return child;
+    };
+
+    await spawnBrowserOpen('https://web.whatsapp.com/send?phone=5511999999999', {
+      env,
+      spawnImpl: mockSpawn,
+    });
+    assert.deepEqual(calls, [
+      {
+        command: 'firefoxpwa',
+        args: ['site', 'launch', siteId, '--url', 'https://web.whatsapp.com/send?phone=5511999999999'],
+      },
+      {
+        command: 'xdg-open',
+        args: ['https://web.whatsapp.com/send?phone=5511999999999'],
+      },
+    ]);
+    assert.equal(notifyServer.notifications.length, 0);
   });
 });

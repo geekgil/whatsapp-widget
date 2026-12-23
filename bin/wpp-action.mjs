@@ -11,6 +11,7 @@ import {
 import {
   PHONEBOX_BASE_URL,
   getPaths,
+  resolveFirefoxPwaSite,
 } from '../src/config.mjs';
 import {
   findChatById,
@@ -71,16 +72,9 @@ export async function notifyFailure(code, options = {}) {
   }
 }
 
-export function spawnBrowserOpen(url, options = {}) {
-  if (typeof url !== 'string' || !url.startsWith(WHATSAPP_ORIGIN)) {
-    return Promise.reject(new Error('Refusing to open non-WhatsApp URL'));
-  }
-
-  const spawnImpl = options.spawnImpl ?? spawn;
-  const env = options.env ?? process.env;
-
+function spawnDetached(command, args, { spawnImpl, env }) {
   return new Promise((resolve, reject) => {
-    const child = spawnImpl('xdg-open', [url], {
+    const child = spawnImpl(command, args, {
       detached: true,
       stdio: 'ignore',
       env,
@@ -95,6 +89,29 @@ export function spawnBrowserOpen(url, options = {}) {
       resolve();
     });
   });
+}
+
+export async function spawnBrowserOpen(url, options = {}) {
+  if (typeof url !== 'string' || !url.startsWith(WHATSAPP_ORIGIN)) {
+    throw new Error('Refusing to open non-WhatsApp URL');
+  }
+
+  const spawnImpl = options.spawnImpl ?? spawn;
+  const env = options.env ?? process.env;
+  const pwa = options.pwaSite !== undefined ? options.pwaSite : resolveFirefoxPwaSite(env);
+
+  if (pwa?.siteId) {
+    const isDeepLink = url !== WHATSAPP_ORIGIN;
+    const args = isDeepLink ? ['site', 'launch', pwa.siteId, '--url', url] : ['site', 'launch', pwa.siteId];
+    try {
+      await spawnDetached('firefoxpwa', args, { spawnImpl, env });
+      return;
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+  }
+
+  return spawnDetached('xdg-open', [url], { spawnImpl, env });
 }
 
 export function postReplyToSocket(socketPath, payload, timeoutMs = DEFAULT_REPLY_TIMEOUT_MS) {
