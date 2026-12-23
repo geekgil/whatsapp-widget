@@ -34,6 +34,12 @@ import {
   generateReplySuggestions,
   isLlmEnabled,
 } from './llm-suggest.mjs';
+import {
+  getStyleSamplesForChat,
+  loadStyleMemory,
+  recordUserMessage,
+  saveStyleMemory,
+} from './style.mjs';
 
 export const MAX_PUSH_BYTES = 64 * 1024;
 export const MAX_IPC_BODY_BYTES = 1024;
@@ -416,10 +422,37 @@ export function createBridge(options = {}) {
   const suggestImpl = options.suggestImpl ?? generateReplySuggestions;
 
   const state = loadState(env);
+  const styleMemory = loadStyleMemory(env);
   const groupNameCache = new Map();
   const recentMessagesByChatId = new Map();
   const aiSuggestionsByChatId = new Map();
   const chatRevisionByChatId = new Map();
+  const recentAiSent = [];
+  const AI_ECHO_TTL_MS = 60_000;
+
+  function markAiSent(jid, text) {
+    const ts = now();
+    const normalized = String(text ?? '').replace(/\s+/g, ' ').trim();
+    if (!jid || !normalized) return;
+    recentAiSent.push({ jid, text: normalized, ts });
+    while (recentAiSent.length > 20) {
+      recentAiSent.shift();
+    }
+  }
+
+  function consumeAiEcho(jid, text) {
+    const cutoff = now() - AI_ECHO_TTL_MS;
+    const normalized = String(text ?? '').replace(/\s+/g, ' ').trim();
+    for (let i = recentAiSent.length - 1; i >= 0; i--) {
+      if (recentAiSent[i].ts < cutoff) {
+        recentAiSent.splice(i, 1);
+      }
+    }
+    const idx = recentAiSent.findIndex((item) => item.jid === jid && item.text === normalized);
+    if (idx === -1) return false;
+    recentAiSent.splice(idx, 1);
+    return true;
+  }
 
   function isAiActive() {
     return options.aiEnabled !== undefined ? Boolean(options.aiEnabled) : isLlmEnabled(env);
@@ -598,6 +631,7 @@ export function createBridge(options = {}) {
     }
 
     let changed = false;
+    let styleChanged = false;
 
     for (const msg of event.messages) {
       const jid = msg?.key?.remoteJid;
@@ -607,11 +641,18 @@ export function createBridge(options = {}) {
       if (!text) continue;
 
       const fromMe = Boolean(msg?.key?.fromMe);
+      const updatedAt = extractTimestampMs(msg.messageTimestamp, now);
+
+      if (fromMe && !consumeAiEcho(jid, text)) {
+        if (recordUserMessage(styleMemory, { jid, text, timestamp: updatedAt })) {
+          styleChanged = true;
+        }
+      }
+
       const existing = findChatByJid(state, jid);
       if (fromMe && !existing) continue;
 
       const isGroup = jid.endsWith('@g.us');
-      const updatedAt = extractTimestampMs(msg.messageTimestamp, now);
       const phone = isGroup ? null : await resolvePhone(msg, sock);
 
       const pushName = typeof msg?.pushName === 'string' ? msg.pushName.trim() : '';
@@ -665,6 +706,17 @@ export function createBridge(options = {}) {
         isGroup: entry.isGroup,
         fromMe,
       });
+    }
+
+    if (styleChanged) {
+      try {
+        saveStyleMemory(styleMemory, env);
+      } catch (err) {
+        logger.warn({
+          event: 'style_memory_save_error',
+          errorCode: err?.code || err?.name || 'STYLE_SAVE_ERROR',
+        });
+      }
     }
 
     if (changed) {
@@ -736,6 +788,8 @@ export function createBridge(options = {}) {
       const snapshotUpdatedAt = chat.updatedAt;
       const snapshotRevision = getChatRevision(chatId);
       const contextMessages = [...(recentMessagesByChatId.get(chatId) ?? [])];
+      const excludeTexts = contextMessages.filter((entry) => entry?.fromMe).map((entry) => entry.text);
+      const styleSamples = getStyleSamplesForChat(styleMemory, chat.jid, { excludeTexts });
       const start = performance.now();
 
       let suggestions;
@@ -743,6 +797,7 @@ export function createBridge(options = {}) {
         suggestions = await suggestImpl({
           chat,
           messages: contextMessages,
+          styleSamples,
           env,
           fetchImpl,
           timeoutMs: llmTimeoutMs,
@@ -815,6 +870,7 @@ export function createBridge(options = {}) {
       }
 
       try {
+        markAiSent(chat.jid, chosenText);
         await sock.sendMessage(chat.jid, { text: chosenText });
       } catch (err) {
         logger.error({

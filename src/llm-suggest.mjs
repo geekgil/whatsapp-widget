@@ -1,18 +1,22 @@
+import { loadStyleProfile } from './style.mjs';
+
 export const AI_SUGGEST_TRIGGER_ID = 90;
 export const AI_SUGGEST_CHOICE_IDS = Object.freeze([91, 92, 93]);
 export const MAX_SUGGESTION_LEN = 120;
 export const SUGGESTION_COUNT = 3;
 export const MAX_PROMPT_MESSAGES = 10;
 export const DEFAULT_LLM_TIMEOUT_MS = 8_000;
+export const DEFAULT_LLM_TEMPERATURE = 0.4;
 
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
 const SYSTEM_PROMPT = [
-  'Você sugere respostas rápidas de WhatsApp em português brasileiro natural, direto e educado.',
-  'Considere os metadados da conversa (se é grupo ou 1:1, nome do grupo/contato, autor da última mensagem e horário) e o histórico recente para manter o tom e o contexto exatos.',
-  'Retorne EXCLUSIVAMENTE um array JSON válido com exatamente 3 strings curtas (máximo 120 caracteres cada).',
-  'Não inclua markdown, explicações, numeração nem chaves extras: apenas ["opção 1", "opção 2", "opção 3"].',
+  'Você escreve sugestões de resposta rápida de WhatsApp em português brasileiro respondendo diretamente ao contexto e ao assunto exato da última mensagem da conversa.',
+  'Use o perfil do usuário e as amostras reais APENAS como referência de estilo de escrita (abreviações, pontuação, tamanho e informalidade) — NUNCA copie assuntos ou fatos das amostras.',
+  'Adapte o nível de informalidade ao tom da conversa atual e evite clichês de IA (nada de "Claro!", "Com certeza!", "Entendido.", "Fico à disposição" ou frases engessadas).',
+  'Gere 3 opções curtas, distintas e diretamente coerentes com a conversa (máximo 120 caracteres cada).',
+  'Retorne EXCLUSIVAMENTE um array JSON válido com exatamente 3 strings: ["opção 1", "opção 2", "opção 3"], sem markdown, explicações nem chaves extras.',
 ].join(' ');
 
 export class LlmSuggestError extends Error {
@@ -44,18 +48,27 @@ function isLoopbackBaseUrl(rawUrl) {
   }
 }
 
+function parseTemperature(env) {
+  const raw = trimEnv(env, 'LLM_TEMPERATURE');
+  if (!raw) return DEFAULT_LLM_TEMPERATURE;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return DEFAULT_LLM_TEMPERATURE;
+  return Math.min(1.5, Math.max(0, num));
+}
+
 export function getLlmConfig(env = process.env) {
   const provider = trimEnv(env, 'LLM_PROVIDER').toLowerCase();
   const model = trimEnv(env, 'LLM_MODEL');
   const apiKey = trimEnv(env, 'LLM_API_KEY');
   const rawBaseUrl = trimEnv(env, 'LLM_BASE_URL');
+  const temperature = parseTemperature(env);
 
   if (provider !== 'openai-compatible' && provider !== 'gemini') {
-    return { enabled: false, provider: '', model: '', baseUrl: '', apiKey: '' };
+    return { enabled: false, provider: '', model: '', baseUrl: '', apiKey: '', temperature };
   }
 
   if (!model) {
-    return { enabled: false, provider, model: '', baseUrl: '', apiKey: '' };
+    return { enabled: false, provider, model: '', baseUrl: '', apiKey: '', temperature };
   }
 
   const baseUrl = (
@@ -69,7 +82,7 @@ export function getLlmConfig(env = process.env) {
       : apiKey.length > 0 || isLoopbackBaseUrl(baseUrl);
 
   if (!hasAuth) {
-    return { enabled: false, provider, model: '', baseUrl: '', apiKey: '' };
+    return { enabled: false, provider, model: '', baseUrl: '', apiKey: '', temperature };
   }
 
   return {
@@ -78,6 +91,7 @@ export function getLlmConfig(env = process.env) {
     model,
     baseUrl,
     apiKey,
+    temperature,
   };
 }
 
@@ -150,7 +164,62 @@ function formatPromptTime(ts) {
   }
 }
 
-export function buildContextPrompt(chat, messages = []) {
+function buildStyleSection(styleProfile, styleSamples) {
+  const sections = [];
+
+  if (styleProfile && typeof styleProfile === 'object') {
+    const profileLines = [];
+    if (styleProfile.tone) {
+      profileLines.push(`Tom: ${styleProfile.tone}`);
+    }
+    if (Array.isArray(styleProfile.rules) && styleProfile.rules.length > 0) {
+      profileLines.push('Regras:');
+      for (const rule of styleProfile.rules) {
+        profileLines.push(`- ${rule}`);
+      }
+    }
+    if (Array.isArray(styleProfile.avoid) && styleProfile.avoid.length > 0) {
+      profileLines.push(`Evitar expressões/vícios: ${styleProfile.avoid.join(', ')}`);
+    }
+    if (Array.isArray(styleProfile.examples) && styleProfile.examples.length > 0) {
+      profileLines.push('Exemplos do meu jeito de escrever:');
+      for (const ex of styleProfile.examples) {
+        if (ex.incoming) {
+          profileLines.push(`- "${ex.incoming}" -> "${ex.reply}"`);
+        } else {
+          profileLines.push(`- "${ex.reply}"`);
+        }
+      }
+    }
+    if (profileLines.length > 0) {
+      sections.push(['Estilo pessoal do usuário:', ...profileLines].join('\n'));
+    }
+  }
+
+  const chatSamples = Array.isArray(styleSamples?.chatSamples) ? styleSamples.chatSamples : [];
+  if (chatSamples.length > 0) {
+    sections.push(
+      [
+        'Como eu costumo responder nessa conversa:',
+        ...chatSamples.map((sample) => `- ${sample}`),
+      ].join('\n'),
+    );
+  }
+
+  const globalSamples = Array.isArray(styleSamples?.globalSamples) ? styleSamples.globalSamples : [];
+  if (globalSamples.length > 0) {
+    sections.push(
+      [
+        'Outras mensagens reais minhas (referência do meu vocabulário e abreviações):',
+        ...globalSamples.map((sample) => `- ${sample}`),
+      ].join('\n'),
+    );
+  }
+
+  return sections.join('\n\n');
+}
+
+export function buildContextPrompt(chat, messages = [], { styleProfile = null, styleSamples = null } = {}) {
   const isGroup = Boolean(chat?.isGroup);
   const chatName =
     typeof chat?.name === 'string' && chat.name.trim().length > 0
@@ -192,20 +261,33 @@ export function buildContextPrompt(chat, messages = []) {
     formatPromptTime(lastTs) ? `Horário da última mensagem: ${formatPromptTime(lastTs)}` : null,
   ].filter(Boolean);
 
-  return [
+  const styleBlock = buildStyleSection(styleProfile, styleSamples);
+
+  const parts = [
     'Metadados da conversa:',
     ...metaLines,
+  ];
+
+  if (styleBlock) {
+    parts.push('', styleBlock);
+  }
+
+  parts.push(
     '',
     `Histórico recente (até ${MAX_PROMPT_MESSAGES} mensagens, da mais antiga para a mais recente):`,
     ...lines,
     '',
-    'Gere 3 respostas curtas e naturais para eu responder agora, em JSON ["...", "...", "..."].',
-  ].join('\n');
+    'Gere 3 respostas curtas e naturais no meu estilo para eu responder agora, em JSON ["...", "...", "..."].',
+  );
+
+  return parts.join('\n');
 }
 
 export async function generateReplySuggestions({
   chat,
   messages = [],
+  styleProfile,
+  styleSamples = null,
   env = process.env,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_LLM_TIMEOUT_MS,
@@ -218,7 +300,11 @@ export async function generateReplySuggestions({
     throw new LlmSuggestError('fetch implementation unavailable', 'LLM_FETCH_UNAVAILABLE');
   }
 
-  const userPrompt = buildContextPrompt(chat, messages);
+  const resolvedStyleProfile = styleProfile === undefined ? loadStyleProfile(env) : styleProfile;
+  const userPrompt = buildContextPrompt(chat, messages, {
+    styleProfile: resolvedStyleProfile,
+    styleSamples,
+  });
 
   let url;
   let headers;
@@ -234,7 +320,7 @@ export async function generateReplySuggestions({
     }
     requestBody = {
       model: config.model,
-      temperature: 0.4,
+      temperature: config.temperature,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: userPrompt },
@@ -257,7 +343,7 @@ export async function generateReplySuggestions({
         },
       ],
       generationConfig: {
-        temperature: 0.4,
+        temperature: config.temperature,
         responseMimeType: 'application/json',
       },
     };
