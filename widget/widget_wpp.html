@@ -68,6 +68,13 @@
     background: #ef4444;
   }
 
+  .pb-wpp-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
   .badge-unread {
     background: rgba(37, 211, 102, 0.18);
     color: #4ade80;
@@ -75,6 +82,25 @@
     padding: 2px 7px;
     font-size: 10.5px;
     flex-shrink: 0;
+  }
+
+  .btn-clear-all {
+    background: rgba(255, 255, 255, 0.06);
+    color: #94a3b8;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .btn-clear-all:hover {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(239, 68, 68, 0.38);
+    color: #fca5a5;
   }
 
   .pb-wpp-list {
@@ -246,6 +272,7 @@
     const SHORTCUT_REPLY = 'responder-wpp';
     const AI_SUGGEST_TRIGGER_ID = 90;
     const AI_SUGGEST_CHOICE_IDS = [91, 92, 93];
+    const CLEAR_ALL_REPLY_ID = 97;
     const DISMISS_REPLY_ID = 98;
 
     const DEFAULT_QUICK_REPLIES = [
@@ -500,6 +527,9 @@
       left.appendChild(document.createTextNode(copy));
       barEl.appendChild(left);
 
+      const right = document.createElement('div');
+      right.className = 'pb-wpp-bar-actions';
+
       if (knownStatus === 'connected') {
         let unreadCount = 0;
         for (const item of items) {
@@ -509,8 +539,26 @@
           const badge = document.createElement('span');
           badge.className = 'badge-unread';
           badge.textContent = unreadCount + (unreadCount === 1 ? ' não lida' : ' não lidas');
-          barEl.appendChild(badge);
+          right.appendChild(badge);
         }
+      }
+
+      if (items.length > 0) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'btn-clear-all';
+        clearBtn.textContent = 'Limpar';
+        clearBtn.setAttribute('aria-label', 'Limpar lista de conversas');
+        clearBtn.addEventListener('click', function () {
+          if (!runShortcut(SHORTCUT_REPLY, 100 + CLEAR_ALL_REPLY_ID)) return;
+          renderBanner(data, []);
+          renderEmpty(EMPTY_COPY);
+        });
+        right.appendChild(clearBtn);
+      }
+
+      if (right.children.length > 0) {
+        barEl.appendChild(right);
       }
     }
 

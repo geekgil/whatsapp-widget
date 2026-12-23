@@ -5,7 +5,13 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { encodeReply } from '../src/codec.mjs';
-import { DEFAULT_QUICK_REPLIES, DISMISS_REPLY_ID, MAX_CHAT_ID, PUSH_KEY } from '../src/config.mjs';
+import {
+  CLEAR_ALL_REPLY_ID,
+  DEFAULT_QUICK_REPLIES,
+  DISMISS_REPLY_ID,
+  MAX_CHAT_ID,
+  PUSH_KEY,
+} from '../src/config.mjs';
 import { AI_SUGGEST_CHOICE_IDS, AI_SUGGEST_TRIGGER_ID } from '../src/llm-suggest.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -372,6 +378,10 @@ describe('widget consistency & action dispatch (Story 2.2)', () => {
     assert.equal(widgetAi.triggerId, AI_SUGGEST_TRIGGER_ID);
     assert.deepEqual(widgetAi.choiceIds, AI_SUGGEST_CHOICE_IDS);
 
+    const clearAllMatch = html.match(/const\s+CLEAR_ALL_REPLY_ID\s*=\s*(\d+);/);
+    assert.ok(clearAllMatch, 'CLEAR_ALL_REPLY_ID must exist in widget_wpp.html');
+    assert.equal(Number(clearAllMatch[1]), CLEAR_ALL_REPLY_ID);
+
     const dismissMatch = html.match(/const\s+DISMISS_REPLY_ID\s*=\s*(\d+);/);
     assert.ok(dismissMatch, 'DISMISS_REPLY_ID must exist in widget_wpp.html');
     assert.equal(Number(dismissMatch[1]), DISMISS_REPLY_ID);
@@ -698,5 +708,40 @@ describe('widget swipe-to-dismiss interaction (replyId 98)', () => {
     assert.deepEqual(mounted.runCalls, [
       { id: 'responder-wpp', value: encodeReply(15, DISMISS_REPLY_ID) },
     ]);
+  });
+
+  it('shows Limpar button in header when items exist and dispatches replyId=97 (197) on tap', () => {
+    const mounted = mountWidgetFragment();
+    assert.equal(mounted.bar.queryAll((n) => n.className === 'btn-clear-all').length, 0);
+
+    mounted.emitPush({
+      whatsapp_recentes: {
+        data: {
+          status: 'connected',
+          items: [
+            {
+              chatId: 8,
+              name: 'Ana',
+              lastMessage: 'Oi',
+              unread: true,
+              timestamp: 1_700_000_100_000,
+              isGroup: false,
+              hasPhone: true,
+            },
+          ],
+        },
+      },
+    });
+
+    const clearBtns = mounted.bar.queryAll((n) => n.className === 'btn-clear-all');
+    assert.equal(clearBtns.length, 1);
+    assert.equal(clearBtns[0].textContent, 'Limpar');
+
+    clearBtns[0].click();
+    assert.deepEqual(mounted.runCalls, [
+      { id: 'responder-wpp', value: encodeReply(1, CLEAR_ALL_REPLY_ID) },
+    ]);
+    assert.equal(mounted.list.textContent, 'Nenhuma conversa recente.');
+    assert.equal(mounted.bar.queryAll((n) => n.className === 'btn-clear-all').length, 0);
   });
 });

@@ -16,7 +16,13 @@ import {
   isSupportedChatJid,
   serializePushPayload,
 } from '../src/bridge.mjs';
-import { DEFAULT_QUICK_REPLIES, DISMISS_REPLY_ID, MAX_CHATS, getPaths } from '../src/config.mjs';
+import {
+  CLEAR_ALL_REPLY_ID,
+  DEFAULT_QUICK_REPLIES,
+  DISMISS_REPLY_ID,
+  MAX_CHATS,
+  getPaths,
+} from '../src/config.mjs';
 import { loadState } from '../src/state.mjs';
 
 const tempDirs = [];
@@ -994,6 +1000,17 @@ describe('IPC Unix socket /reply (E01-REQ-12, E01-REQ-13, INV-2)', () => {
     });
     assert.equal(repeatRes.statusCode, 404);
     assert.deepEqual(repeatRes.body, { ok: false, code: 'NO_CHAT' });
+
+    // Clear all remaining chats via replyId=97 preserving monotonic nextChatId
+    const clearAllRes = await sendUnixSocketRequest(paths.socketPath, {
+      json: { chatId: 1, replyId: CLEAR_ALL_REPLY_ID },
+    });
+    assert.equal(clearAllRes.statusCode, 200);
+    assert.deepEqual(clearAllRes.body, { ok: true });
+    assert.equal(sentMessages.length, 0);
+    assert.equal(loadState(env).chats.length, 0);
+    assert.equal(loadState(env).nextChatId, 3);
+    assert.deepEqual(mockPhoneBox.received.at(-1).body.items, []);
 
     bridge.stop();
   });

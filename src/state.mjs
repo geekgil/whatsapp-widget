@@ -217,3 +217,12 @@ export function removeChatById(state, chatId) {
   const [removed] = state.chats.splice(idx, 1);
   return removed;
 }
+
+export function clearChats(state) {
+  if (!state || !Array.isArray(state.chats)) {
+    return 0;
+  }
+  const count = state.chats.length;
+  state.chats.length = 0;
+  return count;
+}

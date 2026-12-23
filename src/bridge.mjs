@@ -5,6 +5,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import {
+  CLEAR_ALL_REPLY_ID,
   DISMISS_REPLY_ID,
   MAX_CHATS,
   PHONEBOX_BASE_URL,
@@ -18,6 +19,7 @@ import {
   isValidReplyId,
 } from './codec.mjs';
 import {
+  clearChats,
   findChatById,
   findChatByJid,
   loadState,
@@ -688,6 +690,17 @@ export function createBridge(options = {}) {
     if (!isValidReplyId(replyId)) {
       logger.warn({ event: 'reply_rejected', chatId, code: 'BAD_REPLY' });
       return { httpStatus: 400, body: { ok: false, code: 'BAD_REPLY' } };
+    }
+
+    if (replyId === CLEAR_ALL_REPLY_ID) {
+      const clearedCount = clearChats(state);
+      aiSuggestionsByChatId.clear();
+      recentMessagesByChatId.clear();
+      chatRevisionByChatId.clear();
+      saveState(state, env);
+      await pushState();
+      logger.info({ event: 'chats_cleared', clearedCount });
+      return { httpStatus: 200, body: { ok: true } };
     }
 
     if (replyId === DISMISS_REPLY_ID) {
