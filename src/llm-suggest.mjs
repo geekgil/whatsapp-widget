@@ -2,6 +2,7 @@ export const AI_SUGGEST_TRIGGER_ID = 90;
 export const AI_SUGGEST_CHOICE_IDS = Object.freeze([91, 92, 93]);
 export const MAX_SUGGESTION_LEN = 120;
 export const SUGGESTION_COUNT = 3;
+export const MAX_PROMPT_MESSAGES = 10;
 export const DEFAULT_LLM_TIMEOUT_MS = 8_000;
 
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
@@ -9,6 +10,7 @@ const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1bet
 
 const SYSTEM_PROMPT = [
   'Você sugere respostas rápidas de WhatsApp em português brasileiro natural, direto e educado.',
+  'Considere os metadados da conversa (se é grupo ou 1:1, nome do grupo/contato, autor da última mensagem e horário) e o histórico recente para manter o tom e o contexto exatos.',
   'Retorne EXCLUSIVAMENTE um array JSON válido com exatamente 3 strings curtas (máximo 120 caracteres cada).',
   'Não inclua markdown, explicações, numeração nem chaves extras: apenas ["opção 1", "opção 2", "opção 3"].',
 ].join(' ');
@@ -136,27 +138,69 @@ export function parseSuggestionList(rawText) {
   return cleaned;
 }
 
-function buildContextPrompt(chat, messages = []) {
-  const chatKind = chat?.isGroup ? 'conversa em grupo' : 'conversa direta 1:1';
-  const lines = [];
+function formatPromptTime(ts) {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return '';
+  try {
+    return new Date(ts).toLocaleTimeString('pt-BR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
 
-  if (Array.isArray(messages) && messages.length > 0) {
-    for (const entry of messages.slice(-6)) {
-      if (!entry || typeof entry.text !== 'string' || !entry.text.trim()) continue;
-      const role = entry.fromMe ? 'Eu' : entry.sender || 'Contato';
-      lines.push(`${role}: ${truncateCodePoints(entry.text, 200)}`);
+export function buildContextPrompt(chat, messages = []) {
+  const isGroup = Boolean(chat?.isGroup);
+  const chatName =
+    typeof chat?.name === 'string' && chat.name.trim().length > 0
+      ? truncateCodePoints(chat.name, 64)
+      : '';
+  const recent = Array.isArray(messages) ? messages.slice(-MAX_PROMPT_MESSAGES) : [];
+  const lines = [];
+  let lastSender = '';
+  let lastTs = typeof chat?.updatedAt === 'number' ? chat.updatedAt : null;
+
+  for (const entry of recent) {
+    if (!entry || typeof entry.text !== 'string' || !entry.text.trim()) continue;
+    const senderName = entry.fromMe
+      ? 'Eu'
+      : (typeof entry.sender === 'string' && entry.sender.trim()) ||
+        (!isGroup && chatName) ||
+        'Contato';
+    const timeStr = formatPromptTime(entry.timestamp);
+    const prefix = timeStr ? `[${timeStr}] ${senderName}` : senderName;
+    lines.push(`${prefix}: ${truncateCodePoints(entry.text, 240)}`);
+    lastSender = senderName;
+    if (typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp)) {
+      lastTs = entry.timestamp;
     }
   }
 
   if (lines.length === 0 && typeof chat?.lastMessage === 'string' && chat.lastMessage.trim()) {
-    lines.push(truncateCodePoints(chat.lastMessage, 200));
+    lines.push(truncateCodePoints(chat.lastMessage, 240));
   }
 
   if (lines.length === 0) {
     throw new LlmSuggestError('No message context available for suggestion', 'LLM_NO_CONTEXT');
   }
 
-  return `Contexto recente (${chatKind}):\n${lines.join('\n')}\n\nGere 3 respostas curtas adequadas em JSON ["...", "...", "..."].`;
+  const metaLines = [
+    `Tipo: ${isGroup ? 'Grupo' : 'Conversa direta 1:1'}`,
+    chatName ? `${isGroup ? 'Nome do grupo' : 'Contato'}: ${chatName}` : null,
+    lastSender ? `Autor da última mensagem: ${lastSender}` : null,
+    formatPromptTime(lastTs) ? `Horário da última mensagem: ${formatPromptTime(lastTs)}` : null,
+  ].filter(Boolean);
+
+  return [
+    'Metadados da conversa:',
+    ...metaLines,
+    '',
+    `Histórico recente (até ${MAX_PROMPT_MESSAGES} mensagens, da mais antiga para a mais recente):`,
+    ...lines,
+    '',
+    'Gere 3 respostas curtas e naturais para eu responder agora, em JSON ["...", "...", "..."].',
+  ].join('\n');
 }
 
 export async function generateReplySuggestions({

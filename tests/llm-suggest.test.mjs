@@ -8,7 +8,9 @@ import { afterEach, describe, it } from 'node:test';
 import { createBridge } from '../src/bridge.mjs';
 import { getPaths } from '../src/config.mjs';
 import {
+  MAX_PROMPT_MESSAGES,
   MAX_SUGGESTION_LEN,
+  buildContextPrompt,
   generateReplySuggestions,
   isLlmEnabled,
 } from '../src/llm-suggest.mjs';
@@ -195,6 +197,36 @@ describe('src/llm-suggest.mjs provider-agnostic adapter (E04-REQ-01, E04-REQ-05)
     assert.equal(geminiResult.length, 3);
     assert.equal(geminiResult[0], 'Eu levo!');
     assert.equal(Array.from(geminiResult[2]).length, MAX_SUGGESTION_LEN);
+  });
+
+  it('includes up to 10 recent messages and chat metadata (group/contact name, last sender, time) in prompt', () => {
+    const messages = Array.from({ length: 12 }, (_, idx) => ({
+      fromMe: idx % 3 === 0,
+      sender: idx % 3 === 0 ? null : `Membro ${idx + 1}`,
+      text: `Mensagem ${idx + 1}`,
+      timestamp: 1_700_000_000_000 + idx * 60_000,
+    }));
+
+    const prompt = buildContextPrompt(
+      {
+        chatId: 5,
+        isGroup: true,
+        name: 'Projeto PhoneBox',
+        lastMessage: 'Membro 12: Mensagem 12',
+        updatedAt: 1_700_000_660_000,
+      },
+      messages,
+    );
+
+    assert.equal(MAX_PROMPT_MESSAGES, 10);
+    assert.equal(prompt.includes('Tipo: Grupo'), true);
+    assert.equal(prompt.includes('Nome do grupo: Projeto PhoneBox'), true);
+    assert.equal(prompt.includes('Autor da última mensagem: Membro 12'), true);
+    assert.equal(prompt.includes('Horário da última mensagem:'), true);
+    assert.equal(prompt.includes('Mensagem 1\n'), false);
+    assert.equal(prompt.includes('Mensagem 2\n'), false);
+    assert.equal(prompt.includes('Mensagem 3'), true);
+    assert.equal(prompt.includes('Mensagem 12'), true);
   });
 });
 

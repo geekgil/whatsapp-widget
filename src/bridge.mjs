@@ -33,7 +33,7 @@ import {
 
 export const MAX_PUSH_BYTES = 64 * 1024;
 export const MAX_IPC_BODY_BYTES = 1024;
-export const MAX_CONTEXT_MESSAGES = 6;
+export const MAX_CONTEXT_MESSAGES = 10;
 export const BASE_BACKOFF_MS = 2_000;
 export const MAX_BACKOFF_MS = 60_000;
 export const DEFAULT_PUSH_TIMEOUT_MS = 5_000;
