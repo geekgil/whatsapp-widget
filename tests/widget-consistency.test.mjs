@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { encodeReply } from '../src/codec.mjs';
-import { DEFAULT_QUICK_REPLIES, MAX_CHAT_ID, PUSH_KEY } from '../src/config.mjs';
+import { DEFAULT_QUICK_REPLIES, DISMISS_REPLY_ID, MAX_CHAT_ID, PUSH_KEY } from '../src/config.mjs';
 import { AI_SUGGEST_CHOICE_IDS, AI_SUGGEST_TRIGGER_ID } from '../src/llm-suggest.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,6 +23,7 @@ class FakeNode {
     this.id = '';
     this.type = '';
     this.disabled = false;
+    this.style = {};
     this.parentNode = null;
   }
 
@@ -61,6 +62,15 @@ class FakeNode {
     return child;
   }
 
+  removeChild(child) {
+    const idx = this.children.indexOf(child);
+    if (idx !== -1) {
+      this.children.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+
   setAttribute(name, value) {
     if (String(name).toLowerCase().startsWith('on')) {
       throw new Error(`Inline event handler attribute forbidden: ${name}`);
@@ -82,6 +92,12 @@ class FakeNode {
     if (this.disabled) return;
     for (const fn of this.listeners.get('click') ?? []) {
       fn({ currentTarget: this, target: this, preventDefault: () => {} });
+    }
+  }
+
+  dispatch(type, evt = {}) {
+    for (const fn of this.listeners.get(type) ?? []) {
+      fn({ currentTarget: this, target: this, preventDefault: () => {}, stopPropagation: () => {}, ...evt });
     }
   }
 
@@ -355,6 +371,10 @@ describe('widget consistency & action dispatch (Story 2.2)', () => {
     const widgetAi = extractWidgetAiConstants(html);
     assert.equal(widgetAi.triggerId, AI_SUGGEST_TRIGGER_ID);
     assert.deepEqual(widgetAi.choiceIds, AI_SUGGEST_CHOICE_IDS);
+
+    const dismissMatch = html.match(/const\s+DISMISS_REPLY_ID\s*=\s*(\d+);/);
+    assert.ok(dismissMatch, 'DISMISS_REPLY_ID must exist in widget_wpp.html');
+    assert.equal(Number(dismissMatch[1]), DISMISS_REPLY_ID);
   });
 
   it('E02-REQ-06 & E02-REQ-07: triggers abrir-wpp (chatId) and responder-wpp (chatId*100+replyId) with 1500ms visual debounce and reorder immunity', () => {
@@ -631,5 +651,52 @@ describe('widget opt-in AI suggestions UI & XSS safety (Story 4.2)', () => {
       id: 'responder-wpp',
       value: encodeReply(12, 93),
     });
+  });
+});
+
+describe('widget swipe-to-dismiss interaction (replyId 98)', () => {
+  it('dispatches responder-wpp with chatId*100+98 on horizontal swipe >= 72px and ignores vertical scroll or short swipes', () => {
+    const mounted = mountWidgetFragment();
+
+    mounted.emitPush({
+      whatsapp_recentes: {
+        data: {
+          status: 'connected',
+          items: [
+            {
+              chatId: 15,
+              name: 'Grupo Teste',
+              lastMessage: 'Mensagem antiga',
+              unread: false,
+              timestamp: 1_700_000_100_000,
+              isGroup: true,
+              hasPhone: false,
+            },
+          ],
+        },
+      },
+    });
+
+    const card = mounted.list.queryAll((n) => n.className.startsWith('chat-card'))[0];
+
+    // Vertical scroll must NOT dismiss
+    card.dispatch('touchstart', { touches: [{ clientX: 150, clientY: 100 }] });
+    card.dispatch('touchmove', { touches: [{ clientX: 140, clientY: 220 }] });
+    card.dispatch('touchend');
+    assert.equal(mounted.runCalls.length, 0);
+
+    // Short horizontal drag (< 72px) snaps back without dismissing
+    card.dispatch('touchstart', { touches: [{ clientX: 150, clientY: 100 }] });
+    card.dispatch('touchmove', { touches: [{ clientX: 110, clientY: 102 }] });
+    card.dispatch('touchend');
+    assert.equal(mounted.runCalls.length, 0);
+
+    // Full horizontal swipe left (-95px) dismisses chatId=15 via replyId=98 (1598)
+    card.dispatch('touchstart', { touches: [{ clientX: 200, clientY: 100 }] });
+    card.dispatch('touchmove', { touches: [{ clientX: 105, clientY: 104 }] });
+    card.dispatch('touchend');
+    assert.deepEqual(mounted.runCalls, [
+      { id: 'responder-wpp', value: encodeReply(15, DISMISS_REPLY_ID) },
+    ]);
   });
 });

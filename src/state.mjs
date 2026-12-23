@@ -207,3 +207,13 @@ export function findChatByJid(state, jid) {
   }
   return state.chats.find((chat) => chat.jid === jid) ?? null;
 }
+
+export function removeChatById(state, chatId) {
+  if (!state || !Array.isArray(state.chats) || !isValidChatId(chatId)) {
+    return null;
+  }
+  const idx = state.chats.findIndex((chat) => chat.chatId === chatId);
+  if (idx === -1) return null;
+  const [removed] = state.chats.splice(idx, 1);
+  return removed;
+}

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import {
+  DISMISS_REPLY_ID,
   MAX_CHATS,
   PHONEBOX_BASE_URL,
   PUSH_KEY,
@@ -20,6 +21,7 @@ import {
   findChatById,
   findChatByJid,
   loadState,
+  removeChatById,
   saveState,
   upsertChat,
 } from './state.mjs';
@@ -686,6 +688,21 @@ export function createBridge(options = {}) {
     if (!isValidReplyId(replyId)) {
       logger.warn({ event: 'reply_rejected', chatId, code: 'BAD_REPLY' });
       return { httpStatus: 400, body: { ok: false, code: 'BAD_REPLY' } };
+    }
+
+    if (replyId === DISMISS_REPLY_ID) {
+      const removed = removeChatById(state, chatId);
+      if (!removed) {
+        logger.warn({ event: 'reply_rejected', chatId, replyId, code: 'NO_CHAT' });
+        return { httpStatus: 404, body: { ok: false, code: 'NO_CHAT' } };
+      }
+      aiSuggestionsByChatId.delete(chatId);
+      recentMessagesByChatId.delete(chatId);
+      chatRevisionByChatId.delete(chatId);
+      saveState(state, env);
+      await pushState();
+      logger.info({ event: 'chat_dismissed', chatId });
+      return { httpStatus: 200, body: { ok: true } };
     }
 
     if (replyId === AI_SUGGEST_TRIGGER_ID) {

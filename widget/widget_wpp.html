@@ -99,6 +99,12 @@
     border-radius: 10px;
     padding: 8px 10px;
     border-left: 3px solid transparent;
+    transition: transform 180ms ease, opacity 180ms ease;
+    will-change: transform, opacity;
+  }
+
+  .chat-card.swiping {
+    transition: none;
   }
 
   .chat-card.unread {
@@ -234,10 +240,13 @@
     const MAX_CHAT_ID = 9999999;
     const REPLY_DEBOUNCE_MS = 1500;
     const SUGGEST_DEBOUNCE_MS = 8500;
+    const SWIPE_START_PX = 14;
+    const SWIPE_DISMISS_PX = 72;
     const SHORTCUT_OPEN = 'abrir-wpp';
     const SHORTCUT_REPLY = 'responder-wpp';
     const AI_SUGGEST_TRIGGER_ID = 90;
     const AI_SUGGEST_CHOICE_IDS = [91, 92, 93];
+    const DISMISS_REPLY_ID = 98;
 
     const DEFAULT_QUICK_REPLIES = [
       { id: 1, label: 'Já respondo', text: 'já te respondo' },
@@ -281,6 +290,152 @@
       if (!Number.isInteger(value) || value < 1) return false;
       window.phonebox.run(id, value);
       return true;
+    }
+
+    function attachSwipeToDismiss(card, targetChatId) {
+      let active = false;
+      let lockedAxis = '';
+      let startX = 0;
+      let startY = 0;
+      let currentDx = 0;
+      let suppressClick = false;
+
+      function setClass(swiping) {
+        const base = card.className.replace(/\s+swiping\b/g, '');
+        card.className = swiping ? base + ' swiping' : base;
+      }
+
+      function applyOffset(dx) {
+        if (!card.style) card.style = {};
+        card.style.transform = dx === 0 ? '' : 'translateX(' + dx + 'px)';
+        card.style.opacity =
+          dx === 0 ? '' : String(Math.max(0.25, 1 - Math.abs(dx) / (SWIPE_DISMISS_PX * 2.2)));
+      }
+
+      function begin(x, y) {
+        active = true;
+        lockedAxis = '';
+        startX = x;
+        startY = y;
+        currentDx = 0;
+      }
+
+      function move(x, y, evt) {
+        if (!active) return;
+        const dx = x - startX;
+        const dy = y - startY;
+
+        if (!lockedAxis) {
+          if (Math.abs(dx) < SWIPE_START_PX && Math.abs(dy) < SWIPE_START_PX) return;
+          if (Math.abs(dx) > Math.abs(dy) * 1.4) {
+            lockedAxis = 'x';
+            setClass(true);
+          } else {
+            lockedAxis = 'y';
+            active = false;
+            return;
+          }
+        }
+
+        if (lockedAxis === 'x') {
+          if (evt && typeof evt.preventDefault === 'function') {
+            evt.preventDefault();
+          }
+          currentDx = dx;
+          applyOffset(dx);
+        }
+      }
+
+      function finish(cancelled) {
+        if (!active) return;
+        active = false;
+        setClass(false);
+
+        if (!cancelled && lockedAxis === 'x' && Math.abs(currentDx) >= SWIPE_DISMISS_PX) {
+          suppressClick = true;
+          if (!card.style) card.style = {};
+          card.style.transform = 'translateX(' + (currentDx > 0 ? '110%' : '-110%') + ')';
+          card.style.opacity = '0';
+          runShortcut(SHORTCUT_REPLY, targetChatId * 100 + DISMISS_REPLY_ID);
+
+          const timer = setTimeout(function () {
+            pendingTimers.delete(timer);
+            if (card.parentNode && typeof card.parentNode.removeChild === 'function') {
+              card.parentNode.removeChild(card);
+            }
+          }, 180);
+          pendingTimers.add(timer);
+          return;
+        }
+
+        if (lockedAxis === 'x') {
+          suppressClick = true;
+          const resetTimer = setTimeout(function () {
+            pendingTimers.delete(resetTimer);
+            suppressClick = false;
+          }, 250);
+          pendingTimers.add(resetTimer);
+        }
+        currentDx = 0;
+        applyOffset(0);
+      }
+
+      card.addEventListener(
+        'touchstart',
+        function (e) {
+          const touch = e && e.touches && e.touches[0];
+          if (!touch) return;
+          begin(touch.clientX, touch.clientY);
+        },
+        { passive: true },
+      );
+
+      card.addEventListener(
+        'touchmove',
+        function (e) {
+          const touch = e && e.touches && e.touches[0];
+          if (!touch) return;
+          move(touch.clientX, touch.clientY, e);
+        },
+        { passive: false },
+      );
+
+      card.addEventListener('touchend', function () {
+        finish(false);
+      });
+
+      card.addEventListener('touchcancel', function () {
+        finish(true);
+      });
+
+      card.addEventListener('mousedown', function (e) {
+        if (!e || e.button !== 0) return;
+        begin(e.clientX, e.clientY);
+      });
+
+      card.addEventListener('mousemove', function (e) {
+        if (!active || !e) return;
+        move(e.clientX, e.clientY, e);
+      });
+
+      card.addEventListener('mouseup', function () {
+        finish(false);
+      });
+
+      card.addEventListener('mouseleave', function () {
+        if (active) finish(true);
+      });
+
+      card.addEventListener(
+        'click',
+        function (e) {
+          if (!suppressClick) return;
+          suppressClick = false;
+          if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        },
+        true,
+      );
     }
 
     function formatTime(ts) {
@@ -408,6 +563,7 @@
         const card = document.createElement('div');
         card.className = chat.unread === true ? 'chat-card unread' : 'chat-card';
         card.dataset.chatId = String(targetChatId);
+        attachSwipeToDismiss(card, targetChatId);
 
         const openBtn = document.createElement('button');
         openBtn.type = 'button';

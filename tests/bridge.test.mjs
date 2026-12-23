@@ -16,7 +16,7 @@ import {
   isSupportedChatJid,
   serializePushPayload,
 } from '../src/bridge.mjs';
-import { DEFAULT_QUICK_REPLIES, MAX_CHATS, getPaths } from '../src/config.mjs';
+import { DEFAULT_QUICK_REPLIES, DISMISS_REPLY_ID, MAX_CHATS, getPaths } from '../src/config.mjs';
 import { loadState } from '../src/state.mjs';
 
 const tempDirs = [];
@@ -933,5 +933,68 @@ describe('IPC Unix socket /reply (E01-REQ-12, E01-REQ-13, INV-2)', () => {
 
     secondBridge.stop();
     firstBridge.stop();
+  });
+
+  it('dismisses a chat via replyId=98 over Unix socket without sending any WhatsApp message and preserves monotonic nextChatId', async () => {
+    const { env } = createTempEnv();
+    const { logger } = createLogSpy();
+    const { makeWASocket, sentMessages } = createMockSocketFactory();
+    const mockPhoneBox = await startMockPhoneBoxServer();
+    const paths = getPaths(env);
+
+    const bridge = createBridge({
+      env,
+      logger,
+      makeWASocket,
+      useMultiFileAuthState: createMockAuthState(),
+      phoneboxBaseUrl: mockPhoneBox.baseUrl,
+    });
+
+    await bridge.connect();
+    await bridge.handleMessagesUpsert({
+      type: 'notify',
+      messages: [
+        {
+          key: { remoteJid: '5511911110001@s.whatsapp.net', fromMe: false },
+          pushName: 'Contato 1',
+          message: { conversation: 'Oi 1' },
+          messageTimestamp: 1_700_030_000,
+        },
+        {
+          key: { remoteJid: '5511911110002@s.whatsapp.net', fromMe: false },
+          pushName: 'Contato 2',
+          message: { conversation: 'Oi 2' },
+          messageTimestamp: 1_700_030_010,
+        },
+      ],
+    });
+
+    // Works even while not connected to WhatsApp (local queue cleanup only)
+    const dismissRes = await sendUnixSocketRequest(paths.socketPath, {
+      json: { chatId: 1, replyId: DISMISS_REPLY_ID },
+    });
+    assert.equal(dismissRes.statusCode, 200);
+    assert.deepEqual(dismissRes.body, { ok: true });
+    assert.equal(sentMessages.length, 0);
+
+    const stateAfter = loadState(env);
+    assert.equal(stateAfter.chats.length, 1);
+    assert.equal(stateAfter.chats[0].chatId, 2);
+    assert.equal(stateAfter.nextChatId, 3); // INV-1: monotonic, never reused
+
+    const lastPush = mockPhoneBox.received.at(-1).body;
+    assert.deepEqual(
+      lastPush.items.map((i) => i.chatId),
+      [2],
+    );
+
+    // Second dismiss on same chatId returns 404 NO_CHAT
+    const repeatRes = await sendUnixSocketRequest(paths.socketPath, {
+      json: { chatId: 1, replyId: DISMISS_REPLY_ID },
+    });
+    assert.equal(repeatRes.statusCode, 404);
+    assert.deepEqual(repeatRes.body, { ok: false, code: 'NO_CHAT' });
+
+    bridge.stop();
   });
 });

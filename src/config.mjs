@@ -11,6 +11,7 @@ export const MAX_CHAT_ID = 9_999_999;
 export const MIN_REPLY_ID = 1;
 export const MAX_REPLY_ID = 99;
 export const MAX_CUSTOM_REPLY_ID = 89;
+export const DISMISS_REPLY_ID = 98;
 export const PUSH_KEY = 'whatsapp_recentes';
 export const PHONEBOX_BASE_URL = 'http://127.0.0.1:8765';
 
